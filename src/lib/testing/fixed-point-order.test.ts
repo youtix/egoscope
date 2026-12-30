@@ -113,3 +113,60 @@ describe('several seeds as a fixed point of the tasks', { timeout: PASSES_TIMEOU
     await expect(readsOf(db)).resolves.toStrictEqual(before);
   });
 });
+
+describe('players of one name across two databases', () => {
+  const NAME = 'Orrin Vasko';
+
+  it('orders them by what is kept, whatever their identifiers and stamps', () => {
+    const inOneDatabase = [
+      { id: 'a', position: 'guard', createdAt: 1, updatedAt: 1 },
+      { id: 'b', position: 'center', createdAt: 2, updatedAt: 2 },
+      { id: 'c', position: 'forward', createdAt: 3, updatedAt: 3 },
+    ];
+    const inTheOther = [
+      { id: 'd', position: 'forward', createdAt: 4, updatedAt: 4 },
+      { id: 'e', position: 'center', createdAt: 5, updatedAt: 5 },
+      { id: 'f', position: 'guard', createdAt: 6, updatedAt: 6 },
+    ];
+    const ordered = [
+      [NAME, [{ position: 'center' }, { position: 'forward' }, { position: 'guard' }]],
+    ];
+
+    expect(acrossDatabases(new Map([[NAME, inOneDatabase]]))).toStrictEqual(ordered);
+    expect(acrossDatabases(new Map([[NAME, inTheOther]]))).toStrictEqual(ordered);
+  });
+
+  it('keeps both of two players who differ only by what it drops, in either order', () => {
+    const one = { id: 'a', position: 'guard', createdAt: 1, updatedAt: 1 };
+    const other = { id: 'b', position: 'guard', createdAt: 2, updatedAt: 2 };
+    const both = [[NAME, [{ position: 'guard' }, { position: 'guard' }]]];
+
+    expect(acrossDatabases(new Map([[NAME, [one, other]]]))).toStrictEqual(both);
+    expect(acrossDatabases(new Map([[NAME, [other, one]]]))).toStrictEqual(both);
+  });
+
+  it('drops the identifiers and the stamps at any depth, and keeps the keys that only look like them', () => {
+    // Each of these keys misses the pattern by one thing: its case or its place in the key.
+    const alike = {
+      paid: true,
+      ids: 2,
+      idle: false,
+      IdCard: 'held',
+      recreatedAt: 3,
+      reupdatedAt: 4,
+      createdAtDay: 'Monday',
+      updatedAtDay: 'Friday',
+    };
+    const player = {
+      id: 'a',
+      createdAt: 1,
+      team: { id: 7, leagueId: 1, name: 'Harbor', updatedAt: 2 },
+      cases: [{ playerId: 'a', eventIds: [5, 6], createdAt: 1, verdict: 'open' }],
+      ...alike,
+    };
+
+    expect(acrossDatabases(new Map([[NAME, [player]]]))).toStrictEqual([
+      [NAME, [{ team: { name: 'Harbor' }, cases: [{ verdict: 'open' }], ...alike }]],
+    ]);
+  });
+});
