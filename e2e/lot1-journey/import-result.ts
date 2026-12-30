@@ -26,7 +26,7 @@ const REFERENCE = /^REQ-\d{4}-\d{4}$/u;
 const SAVED_IMPORT = /\/backtests\/\d+\/import\?import=\d+$/u;
 
 /** An event of the result: its day as the owner reads it, and its one source. */
-export type ImportedEvent = Readonly<{
+type ImportedEvent = Readonly<{
   publicDate: string;
   day: string;
   sourceTitle: string;
