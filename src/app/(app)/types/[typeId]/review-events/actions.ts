@@ -216,10 +216,10 @@ async function settledState(target: ReviewTarget, request: ReviewRequest): Promi
  * transaction (CL-TAX-09). In Lot 2, the messages sent about an event that the choice erases
  * are deleted first, before the choice is judged (module map §1.7, CL-TEL-09): a stale choice,
  * or one on an event settled on another device, may therefore delete the messages about an
- * event that stays, as a withdrawal stopped after its Telegram step does. Once it is committed, the recalculation that the choice recorded
- * is asked to run in this request (CL-SEN-16) and the list is read again, without the
- * event. A refusal keeps the form and its input, with what to put right, or the event as it
- * now stands.
+ * event that stays, as a withdrawal stopped after its Telegram step does. Once it is
+ * committed, the recalculation that the choice recorded is asked to run in this request
+ * (CL-SEN-16) and the list is read again, without the event. A refusal keeps the form and its
+ * input, with what to put right, or the event as it now stands.
  */
 export async function reviewEvent(
   target: ReviewTarget,

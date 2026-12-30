@@ -341,7 +341,11 @@ describe('the settlement of an event to review', { timeout: DATABASE_TEST_TIMEOU
       .update(events)
       .set({ rowVersion: event.rowVersion + 1 })
       .where(eq(events.id, event.id));
-    harness.deleteSentMessagesAbout.mockResolvedValueOnce(ONE_DELETED);
+    // The operation refuses a stale choice at every turn: a second step ends a loop that
+    // would start again on that refusal, so that the test fails instead of running for ever.
+    harness.deleteSentMessagesAbout
+      .mockResolvedValueOnce(ONE_DELETED)
+      .mockRejectedValueOnce(new Error('A second Telegram step.'));
 
     const state = await send(event, choiceOf('non_conforming'));
 
