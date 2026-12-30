@@ -11,7 +11,7 @@ import { logInAsOwner } from './account-state';
 const WAITS = 'Available once the current request is imported or canceled.';
 
 test.describe('the supplements of a type, all at once', () => {
-  test('[BKT-05] accepts every supplement of a type just validated with one button, and shows the request of each player', async ({
+  test('[BKT-05] [IHM-17] accepts every supplement of a type just validated with one button, and shows the request of each player', async ({
     page,
     instance,
   }) => {
@@ -31,9 +31,16 @@ test.describe('the supplements of a type, all at once', () => {
 
     await page.getByRole('button', { name: 'Accept all the supplements' }).click();
 
-    for (const { name } of [player, profiled]) {
+    for (const { id, name } of [player, profiled]) {
       const line = page.getByRole('listitem').filter({ hasText: name });
-      await expect(line.getByRole('link')).toHaveAttribute('href', /^\/backtests\/\d+$/u);
+      await expect(line.getByRole('link', { name: /^REQ-/u })).toHaveAttribute(
+        'href',
+        /^\/backtests\/\d+$/u,
+      );
+      await expect(line.getByRole('link', { name, exact: true })).toHaveAttribute(
+        'href',
+        `/players/${id}`,
+      );
       await expect(line).toContainText(WAITS);
       await expect(line.getByRole('button')).toHaveCount(0);
     }

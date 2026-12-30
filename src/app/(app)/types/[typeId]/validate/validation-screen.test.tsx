@@ -245,7 +245,7 @@ describe('ValidationScreen', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const lines = screen.getAllByRole('listitem');
     expect(lines).toHaveLength(2);
     for (const line of lines) {
-      expect(within(line).getByRole('link')).toHaveAttribute(
+      expect(within(line).getByRole('link', { name: /^REQ-/u })).toHaveAttribute(
         'href',
         expect.stringMatching(/^\/backtests\/\d+$/u),
       );

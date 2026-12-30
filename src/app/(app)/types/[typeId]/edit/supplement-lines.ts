@@ -47,6 +47,7 @@ export async function supplementLines(
     proposals.map(async ({ player, offer }) => ({
       playerId: player.id,
       player: player.displayName,
+      playerPage: paths.player(player.id),
       offer: lineOffer(offer),
       warning: await warningOf(db, player.id, typeId),
     })),

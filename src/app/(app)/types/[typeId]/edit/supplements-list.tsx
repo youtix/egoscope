@@ -198,6 +198,7 @@ export function SupplementsList({
       lines={shown.map(({ line, offer }) => ({
         playerId: line.playerId,
         player: line.player,
+        playerPage: line.playerPage,
         offer,
         note: line.warning !== null && (
           <div>
