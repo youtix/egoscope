@@ -84,8 +84,9 @@ export const playersSentences = {
   openPlayerPage: 'Open the player page',
 
   // The add-a-player screen: the criteria recalled with their reasons, the active players
-  // against the maximum, and the candidates of the stats source (IHM-66, JOU-01, JOU-04,
-  // JOU-10, CL-JOU-04, CL-STA-29)
+  // against the maximum, the current team, the candidates of the stats source, and what a
+  // save refuses (IHM-66, JOU-01, JOU-04, JOU-09, JOU-10, CA-JOU-08, CL-JOU-04, CL-JOU-20,
+  // CL-STA-29)
   criteriaTitle: 'Selection criteria',
   criterionLeague: 'He plays in the NBA.',
   criterionTalent:
@@ -94,12 +95,24 @@ export const playersSentences = {
     'The English and French press cover him widely: little exposure gives few events that the press reports and dates.',
   egoNotCriterion: 'Ego sensitivity is not an entry criterion: the backtest is there to reveal it.',
   activeAgainstMaximum: '{n} of {max} active {max|player|players}',
+  chooseTeam: 'Choose his current team',
+  teamsLoading: 'The teams come from the stats source, whose first read has not finished yet.',
+  teamRequired: 'Choose the team he plays for now.',
+  teamUnknown: 'This team is not in the list: choose another one.',
+  findCandidates: 'Find the candidates',
   candidatesInSource: 'Candidates in the stats source',
   candidatesFound: '{n} {n|candidate|candidates} found',
   noCandidateFits: 'None of them: establish the mapping later',
   noCandidateFound:
     'No player of the stats source has a name close to these: check the spelling, or add him now and confirm his identity later.',
   candidatesFollowed: 'Already among your players',
+  identityUnknown: 'The stats source no longer lists this player: find the candidates again.',
+  identityFollowed: 'You already follow this player as {player}, so nothing was added.',
+  checkSharedNames:
+    'Nothing is saved yet: check the names shared with other players, then add him again.',
+  saveNewPlayer: 'Add this player',
+  playerNotAdded: 'The player was not added',
+  playerNotStored: 'The app cannot add this player right now: try again in a few minutes.',
   directoryLoading:
     "The stats source's player directory is still loading. Candidates appear once it is ready.",
 
