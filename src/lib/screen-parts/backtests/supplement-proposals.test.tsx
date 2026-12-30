@@ -26,12 +26,14 @@ function lines(accept: () => void): readonly SupplementProposalLine[] {
     {
       playerId: 'a',
       player: 'Zeke Marlow',
+      playerPage: paths.player('a'),
       offer: { action: 'create', accept: <Button label={ACCEPT} onClick={accept} /> },
       note: <Notice tone="warning" message={NOTE} />,
     },
     {
       playerId: 'b',
       player: 'Abel Quinto',
+      playerPage: paths.player('b'),
       offer: {
         action: 'update',
         request: { href: paths.request(7), reference: 'REQ-2026-0007' },
@@ -41,6 +43,7 @@ function lines(accept: () => void): readonly SupplementProposalLine[] {
     {
       playerId: 'c',
       player: 'Nico Ferrand',
+      playerPage: paths.player('c'),
       offer: {
         action: 'wait',
         request: { href: paths.request(9), reference: 'REQ-2026-0009' },
@@ -73,13 +76,26 @@ describe('SupplementProposals', () => {
       `Nico FerrandREQ-2026-0009 ${WAITS}`,
     ]);
     expect(
-      items.map((item) => within(item).queryByRole('link')?.getAttribute('href') ?? null),
+      items.map(
+        (item) =>
+          within(item).queryByRole('link', { name: /^REQ-/u })?.getAttribute('href') ?? null,
+      ),
     ).toStrictEqual([null, '/backtests/7', '/backtests/9']);
     expect(items.map((item) => within(item).queryAllByRole('button').length)).toStrictEqual([
       1, 0, 0,
     ]);
     expect(screen.queryByText('Nothing lacks this type.')).not.toBeInTheDocument();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+  });
+
+  it("[IHM-17] links the name of each player to that player's page, whatever the line offers", () => {
+    renderLines(vi.fn());
+
+    expect(
+      lines(vi.fn()).map(({ player }) =>
+        screen.getByRole('link', { name: player }).getAttribute('href'),
+      ),
+    ).toStrictEqual(['/players/a', '/players/b', '/players/c']);
   });
 
   it('[IHM-15] [BKT-05] heads the lines with the term that the route passes, then its intro, and hands the control of a creation its click', async () => {

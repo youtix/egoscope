@@ -92,7 +92,10 @@ describe('SupplementsStep', () => {
       `Nico FerrandREQ-2026-0009 ${WAITS}`,
     ]);
     expect(
-      lines.map((line) => within(line).queryByRole('link')?.getAttribute('href') ?? null),
+      lines.map(
+        (line) =>
+          within(line).queryByRole('link', { name: /^REQ-/u })?.getAttribute('href') ?? null,
+      ),
     ).toStrictEqual([null, '/backtests/7', '/backtests/9']);
     expect(screen.getByText(INTRO)).toBeVisible();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
@@ -104,6 +107,16 @@ describe('SupplementsStep', () => {
         { typeId: 'contract-dispute', playerId: A },
       ]);
     });
+  });
+
+  it("[IHM-17] links the name of each player to that player's page", () => {
+    render(step(PROPOSALS, vi.fn<AcceptAllAction>()));
+
+    expect(
+      PROPOSALS.map(({ player }) =>
+        screen.getByRole('link', { name: player.displayName }).getAttribute('href'),
+      ),
+    ).toStrictEqual([`/players/${A}`, `/players/${B}`, `/players/${C}`]);
   });
 
   it('[IHM-15] opens the definition of a supplementary request at the heading of the step', () => {

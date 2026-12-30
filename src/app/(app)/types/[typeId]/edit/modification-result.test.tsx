@@ -78,6 +78,7 @@ describe('ModificationResult', () => {
     const line = {
       playerId: 'a',
       player: 'Abel Quinto',
+      playerPage: '/players/a',
       offer: { action: 'create' },
       warning: 'incomplete_profile',
     } as const;

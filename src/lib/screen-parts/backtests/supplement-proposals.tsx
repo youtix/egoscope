@@ -1,5 +1,6 @@
 import { Card, TextLink } from '@/lib/ui';
 
+import type { PlayerPage } from '../players/shared-names';
 import type { SupplementOffer } from '@/lib/backtests';
 import type { Route } from 'next';
 import type { ReactElement, ReactNode } from 'react';
@@ -21,8 +22,10 @@ export type SupplementLineOffer =
 export type SupplementProposalLine = Readonly<{
   /** The player whom the supplement is for, who keys the line. */
   playerId: string;
-  /** His name, which titles the line. */
+  /** His name, which titles the line and links to his page. */
   player: string;
+  /** The address of the player's page, which the name leads to. */
+  playerPage: PlayerPage;
   offer: SupplementLineOffer;
   /** What the route shows under the line, such as a warning on the player's coverage. */
   note?: ReactNode;
@@ -54,9 +57,9 @@ function Offer({ offer }: Readonly<{ offer: SupplementLineOffer }>): ReactNode {
 
 /**
  * The supplementary requests proposed for one type (TAX-20, TAX-26, TAX-32, BKT-05,
- * CL-BKT-25, CL-BKT-26, CL-IHM-31): one line per player, his name, then the control that
- * accepts the supplement, or his request to do to update, or to wait for, and the route's
- * note; above the lines, the control that accepts them all, if the route passes one; the
+ * CL-BKT-25, CL-BKT-26, CL-IHM-31): one line per player, his name, which links to his page
+ * (IHM-17), then the control that accepts the supplement, or his request to do to update, or
+ * to wait for, and the route's note; above the lines, the control that accepts them all, if the route passes one; the
  * empty state when no player is proposed one. Every text, the heading and the controls come
  * from the route, which keeps its own forms and actions.
  */
@@ -78,7 +81,9 @@ export function SupplementProposals({
           <ul className="flex flex-col gap-4">
             {lines.map((line) => (
               <li key={line.playerId} className="flex flex-col gap-2">
-                <p className="font-medium">{line.player}</p>
+                <p className="font-medium">
+                  <TextLink href={line.playerPage} label={line.player} />
+                </p>
                 <Offer offer={line.offer} />
                 {line.note}
               </li>

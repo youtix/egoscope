@@ -42,10 +42,17 @@ const BROADENED: EditState = {
           {
             playerId: 'a',
             player: 'Abel Quinto',
+            playerPage: '/players/a',
             offer: { action: 'create' },
             warning: 'incomplete_profile',
           },
-          { playerId: 'b', player: 'Dario Penn', offer: { action: 'create' }, warning: null },
+          {
+            playerId: 'b',
+            player: 'Dario Penn',
+            playerPage: '/players/b',
+            offer: { action: 'create' },
+            warning: null,
+          },
         ],
       },
       narrowing: null,

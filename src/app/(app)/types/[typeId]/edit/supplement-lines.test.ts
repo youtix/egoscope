@@ -62,7 +62,7 @@ async function profiled(db: Database, displayName: string, covered: string): Pro
 }
 
 describe('supplementLines', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[TAX-24] [SEN-46] [BKT-05] [CL-BKT-26] gives each player by name, with the warning on the type and the creation, or the request to do to update or to wait for, and creates nothing', async () => {
+  it('[TAX-24] [SEN-46] [BKT-05] [CL-BKT-26] [IHM-17] gives each player by name, with the warning on the type and the creation, or the request to do to update or to wait for, and creates nothing', async () => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     const database = await createTestDatabase();
     onTestFinished(database.close);
@@ -85,12 +85,14 @@ describe('supplementLines', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         playerId: abel,
         player: 'Abel Quinto',
+        playerPage: `/players/${abel}`,
         offer: { action: 'create' },
         warning: 'incomplete_profile',
       },
       {
         playerId: dario,
         player: 'Dario Penn',
+        playerPage: `/players/${dario}`,
         offer: {
           action: 'wait',
           request: { href: `/backtests/${String(toWaitFor.id)}`, reference: toWaitFor.reference },
@@ -100,12 +102,14 @@ describe('supplementLines', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         playerId: nico,
         player: 'Nico Ferrand',
+        playerPage: `/players/${nico}`,
         offer: { action: 'create' },
         warning: 'type_not_covered',
       },
       {
         playerId: zeke,
         player: 'Zeke Marlow',
+        playerPage: `/players/${zeke}`,
         offer: {
           action: 'update',
           request: { href: `/backtests/${String(toUpdate.id)}`, reference: toUpdate.reference },

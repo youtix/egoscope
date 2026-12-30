@@ -36,12 +36,14 @@ const LINES: readonly SupplementLine[] = [
   {
     playerId: 'a',
     player: 'Abel Quinto',
+    playerPage: '/players/a',
     offer: { action: 'create' },
     warning: 'incomplete_profile',
   },
   {
     playerId: 'b',
     player: 'Dario Penn',
+    playerPage: '/players/b',
     offer: {
       action: 'update',
       request: { href: '/backtests/7', reference: 'REQ-2026-0007' },
@@ -51,10 +53,17 @@ const LINES: readonly SupplementLine[] = [
   {
     playerId: 'c',
     player: 'Nico Ferrand',
+    playerPage: '/players/c',
     offer: { action: 'wait', request: { href: '/backtests/9', reference: 'REQ-2026-0009' } },
     warning: 'incomplete_profile',
   },
-  { playerId: 'd', player: 'Zeke Marlow', offer: { action: 'create' }, warning: null },
+  {
+    playerId: 'd',
+    player: 'Zeke Marlow',
+    playerPage: '/players/d',
+    offer: { action: 'create' },
+    warning: null,
+  },
 ];
 
 /** The line of the player named `name`. */
@@ -72,12 +81,14 @@ const CREATIONS: readonly SupplementLine[] = [
   ...['Abel Quinto', 'Dario Penn', 'Zeke Marlow'].map((player) => ({
     playerId: player,
     player,
+    playerPage: `/players/${player}` as const,
     offer: { action: 'create' } as const,
     warning: null,
   })),
   {
     playerId: 'Nico Ferrand',
     player: 'Nico Ferrand',
+    playerPage: '/players/Nico Ferrand',
     offer: { action: 'wait', request: { href: '/backtests/9', reference: 'REQ-2026-0009' } },
     warning: null,
   },
@@ -119,8 +130,12 @@ describe('SupplementsList', () => {
     expect(
       screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
     ).toStrictEqual([
+      ['Abel Quinto', '/players/a'],
+      ['Dario Penn', '/players/b'],
       ['REQ-2026-0007', '/backtests/7'],
+      ['Nico Ferrand', '/players/c'],
       ['REQ-2026-0009', '/backtests/9'],
+      ['Zeke Marlow', '/players/d'],
     ]);
     expect(
       screen.getByText(
@@ -128,6 +143,37 @@ describe('SupplementsList', () => {
       ),
     ).toBeVisible();
     await noViolations(container);
+  });
+
+  it("[IHM-17] links the name of each player to that player's page, before and after an acceptance for all", async () => {
+    acceptAll.mockResolvedValue({
+      status: 'answered',
+      served: [
+        served('Abel Quinto', 'created', 21),
+        served('Dario Penn', 'wait', 22),
+        served('Zeke Marlow', 'update', 23),
+      ],
+      playersLeft: [],
+    });
+    render(<SupplementsList typeId={TYPE_ID} lines={CREATIONS} />);
+    const playerLinks = () =>
+      screen
+        .getAllByRole('link', { name: /^(?!REQ-)/u })
+        .map((link) => [link.textContent, link.getAttribute('href')]);
+    const pages = [
+      ['Abel Quinto', '/players/Abel Quinto'],
+      ['Dario Penn', '/players/Dario Penn'],
+      ['Zeke Marlow', '/players/Zeke Marlow'],
+      ['Nico Ferrand', '/players/Nico Ferrand'],
+    ];
+    expect(playerLinks()).toStrictEqual(pages);
+
+    await userEvent.setup().click(screen.getByRole('button', { name: ACCEPT_ALL }));
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('link', { name: /^REQ-/u })).toHaveLength(4);
+    });
+    expect(playerLinks()).toStrictEqual(pages);
   });
 
   it('[IHM-15] opens the definition of a supplementary request at its heading', () => {
@@ -256,7 +302,8 @@ describe('SupplementsList', () => {
         `Nico FerrandREQ-2026-0024 ${UPDATE}`,
       ]);
     });
-    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toStrictEqual([
+    const requestLinks = screen.getAllByRole('link', { name: /^REQ-/u });
+    expect(requestLinks.map((link) => link.getAttribute('href'))).toStrictEqual([
       '/backtests/21',
       '/backtests/22',
       '/backtests/23',

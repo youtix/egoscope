@@ -79,6 +79,7 @@ export function SupplementsSection({
       lines={proposals.map(({ player, offer }) => ({
         playerId: player.id,
         player: player.displayName,
+        playerPage: paths.player(player.id),
         offer: offerOf(offer, () => (
           <SupplementAcceptForm action={action} target={{ typeId, playerId: player.id }} />
         )),

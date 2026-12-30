@@ -57,6 +57,7 @@ export function SupplementsStep({
   const lines: readonly SupplementProposalLine[] = proposals.map(({ player, offer }) => ({
     playerId: player.id,
     player: player.displayName,
+    playerPage: paths.player(player.id),
     offer: offerOf(offer, () => (
       <AcceptForm action={action} target={{ typeId, playerId: player.id }} />
     )),

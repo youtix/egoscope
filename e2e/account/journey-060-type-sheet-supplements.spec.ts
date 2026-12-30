@@ -9,7 +9,7 @@ import { logInAsOwner } from './account-state';
 const WAITS = 'Available once the current request is imported or canceled.';
 
 test.describe('the supplements of a type, on its sheet', () => {
-  test('[BKT-05] [IHM-31] accepts from its sheet the supplement of a profiled player whose coverage lacks the type, and shows the request', async ({
+  test('[BKT-05] [IHM-31] [IHM-17] accepts from its sheet the supplement of a profiled player whose coverage lacks the type, and shows the request', async ({
     page,
     instance,
   }) => {
@@ -22,7 +22,14 @@ test.describe('the supplements of a type, on its sheet', () => {
     const line = page.getByRole('listitem').filter({ hasText: player.name });
     await line.getByRole('button', { name: 'Accept the supplement' }).click();
 
-    await expect(line.getByRole('link')).toHaveAttribute('href', /^\/backtests\/\d+$/u);
+    await expect(line.getByRole('link', { name: /^REQ-/u })).toHaveAttribute(
+      'href',
+      /^\/backtests\/\d+$/u,
+    );
+    await expect(line.getByRole('link', { name: player.name, exact: true })).toHaveAttribute(
+      'href',
+      `/players/${player.id}`,
+    );
     await expect(line).toContainText(WAITS);
     await expect(line.getByRole('button')).toHaveCount(0);
   });

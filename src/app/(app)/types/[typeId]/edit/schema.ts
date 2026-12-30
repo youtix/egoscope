@@ -2,6 +2,7 @@ import { err, ok } from '@/lib/result';
 
 import type { CoverageWarningKind, SupplementOffer } from '@/lib/backtests';
 import type { Result } from '@/lib/result';
+import type { PlayerPage } from '@/lib/screen-parts';
 import type { ModificationKind, Qualification, SubstantiveChangeScope } from '@/lib/taxonomy';
 import type { FieldErrors } from '@/lib/ui';
 import type { Route } from 'next';
@@ -42,6 +43,7 @@ export type RequestLink = Readonly<{ href: Route<`/backtests/${string}`>; refere
 export type SupplementLine = Readonly<{
   playerId: string;
   player: string;
+  playerPage: PlayerPage;
   offer:
     | Readonly<{ action: 'create' }>
     | Readonly<{ action: Exclude<SupplementOffer['action'], 'create'>; request: RequestLink }>;
