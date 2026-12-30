@@ -15,7 +15,7 @@
  */
 import { z } from 'zod';
 
-// A player that a scenario answers: his identifier and his invented name. Schemas of
+// A player that a scenario answers: their identifier and their invented name. Schemas of
 // instances.ts use it too: it is here because the import goes that way only.
 export const NAMED_PLAYER = z.strictObject({ id: z.uuid(), name: z.string() });
 // The parts that the answer of `own-detection-request` repeats: a paused player, a request

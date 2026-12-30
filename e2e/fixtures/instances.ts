@@ -78,8 +78,8 @@ const REMAPPABLE_IDENTITY = z.strictObject({
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
 // per scenario. A task that adds a Lot 2 scenario adds its schema in instances-lot2.ts, and
 // one that adds any other scenario adds it here. The spread stays the last member: TypeScript
-// then refuses a name that both files hold, while a member written before a spread would be
-// replaced without an error by one of the same name that the spread brings.
+// then refuses a name that both files hold, while a member written after the spread, or a
+// second spread, would replace the schema of the same name without an error.
 const INSTANCE_SCHEMAS = {
   'own-backtest-block': z.strictObject({
     withoutBacktest: z.strictObject({
