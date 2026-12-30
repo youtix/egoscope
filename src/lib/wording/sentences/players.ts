@@ -116,8 +116,9 @@ export const playersSentences = {
   directoryLoading:
     "The stats source's player directory is still loading. Candidates appear once it is ready.",
 
-  // The stats-source mapping of the edit screen: the identity in force, or why none shows
-  // (JOU-10, JOU-12, IHM-56)
+  // The stats-source mapping of the edit screen: the identity in force, or why none shows,
+  // the confirmation of a candidate and the change of the mapping (JOU-10, JOU-12, IHM-56,
+  // CL-JOU-04, CL-JOU-11)
   identityNotListed:
     'The stored player directory does not list the identity confirmed for him: its name, teams and seasons cannot be shown.',
   noCandidateReason:
@@ -125,6 +126,17 @@ export const playersSentences = {
   noMappingRecorded: 'No stats-source mapping is recorded for him.',
   mappingNotRead:
     'The app cannot read his stats-source mapping right now: try again in a few minutes.',
+  confirmIdentity: 'Confirm this identity',
+  chooseIdentity: 'Choose an identity.',
+  identityNotCandidate:
+    'This identity is no longer among his candidates: reload the page, then choose again among the candidates shown.',
+  identityTaken:
+    'You already follow this identity as {player}: choose another one, or leave the mapping to establish.',
+  changeMapping: 'Change the mapping',
+  changeMappingTitle: 'Change his stats-source mapping?',
+  changeMappingDescription:
+    'The search for his identity starts again, and nothing is fetched for him until you confirm an identity.',
+  keepMapping: 'Keep the mapping',
 
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
