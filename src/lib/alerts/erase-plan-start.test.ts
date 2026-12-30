@@ -218,6 +218,16 @@ describe('sheetStartOf', () => {
       },
       [LATER_ID],
     ],
+    [
+      'it was produced for another event, which the erased one joined later',
+      {
+        sheetEvents: [
+          { ...ERASED_LATER, alertSheetSectionId: LATER_ID },
+          { ...REMAINING_LATER, alertSheetSectionId: INITIAL_ID, addedAt: at(PRODUCED_MS) },
+        ],
+      },
+      [LATER_ID],
+    ],
     ['no other event is on it', { sheetEvents: [ERASED_FIRST] }, []],
   ])('[ALE-30] [CL-ALE-16] leaves a sheet its start when %s', (_, overrides, goneSectionIds) => {
     expect(sheetStartOf(rowsWith(overrides), ERASED, goneSectionIds)).toBeNull();
@@ -338,19 +348,27 @@ describe('recordedUpTo', () => {
     },
   );
 
-  it.each<['player' | 'type']>([['type'], ['player']])(
-    '[ALE-30] [CL-ALE-16] judges an event by its last departure, after an earlier %s correction',
-    (earlier) => {
+  it.each<['player' | 'type', number, number]>([
+    ['type', 2, 3],
+    ['player', 2, 3],
+    ['player', 3, 2],
+  ])(
+    '[ALE-30] [CL-ALE-16] judges an event by its last departure, after an earlier %s correction (entry %i, then entry %i)',
+    (earlier, earlierId, lastId) => {
       const updates = [
         ADDED,
         correctionRow(earlier, {
-          id: 2,
+          id: earlierId,
           playerEventId: OTHER,
           occurredAt: at(PRODUCED_MS + HOUR_MS),
         }),
-        correctionRow('player', { id: 3, playerEventId: OTHER, occurredAt: at(JOINED_MS + 1) }),
+        correctionRow('player', {
+          id: lastId,
+          playerEventId: OTHER,
+          occurredAt: at(JOINED_MS + 1),
+        }),
       ];
-      expect(lostUpdates(updates)).toStrictEqual([1, 2]);
+      expect(lostUpdates(updates)).toStrictEqual([1, earlierId]);
     },
   );
 
@@ -371,6 +389,15 @@ describe('recordedUpTo', () => {
       occurredAt: at(JOINED_MS - 1),
     });
     expect(lostUpdates([ADDED, moved])).toStrictEqual([1, 2]);
+  });
+
+  it('[ALE-30] [CL-ALE-16] takes the entries that name no event, a departure among them', () => {
+    const nameless = { playerEventId: null, occurredAt: at(JOINED_MS - 1) };
+    const updates = [
+      updateRow({ ...nameless, id: 1 }),
+      correctionRow('player', { ...nameless, id: 2 }),
+    ];
+    expect(lostUpdates(updates)).toStrictEqual([1, 2]);
   });
 
   it.each<[string, number, readonly number[]]>([
