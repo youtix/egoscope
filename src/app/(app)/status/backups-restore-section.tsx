@@ -1,4 +1,5 @@
 import { restoreSummary } from '@/lib/backups';
+import { refetchChoices } from '@/lib/games';
 import { nameKey, referenceNames } from '@/lib/journal';
 import { paths } from '@/lib/navigation';
 import { formatInstant } from '@/lib/time';
@@ -32,12 +33,27 @@ async function eventsToCheck(
   });
 }
 
-/** The counts of what the restore loaded, each under the first label of its term (IHM-15, CA-TRV-16). */
-function countItems({ counts }: RestoreSummary): readonly DefinitionItem[] {
+/**
+ * Whether the refetch form, higher on the screen, labels the followed players first: its list
+ * of players shows only when the app has one to offer (IHM-15, CL-IHM-26).
+ */
+async function isPlayerLabeledAbove({ db, at }: StatusContext): Promise<boolean> {
+  const { players } = await refetchChoices(db, at);
+  return players.length > 0;
+}
+
+/** The counts of what the restore loaded, each under the label of its term (IHM-15, CA-TRV-16). */
+function countItems({ counts }: RestoreSummary, isPlayerPlain: boolean): readonly DefinitionItem[] {
   return [
     {
       key: 'players',
-      term: <GlossaryTerm term="followedPlayer" label={sentence('interface.players')} />,
+      term: (
+        <GlossaryTerm
+          term="followedPlayer"
+          label={sentence('interface.players')}
+          plain={isPlayerPlain}
+        />
+      ),
       details: formatCount(counts.players),
     },
     {
@@ -67,8 +83,14 @@ function countItems({ counts }: RestoreSummary): readonly DefinitionItem[] {
 function RestoreFacts({
   summary,
   fileDate,
+  isPlayerPlain,
   context,
-}: Readonly<{ summary: RestoreSummary; fileDate: string; context: StatusContext }>): ReactNode {
+}: Readonly<{
+  summary: RestoreSummary;
+  fileDate: string;
+  isPlayerPlain: boolean;
+  context: StatusContext;
+}>): ReactNode {
   return (
     <DefinitionList
       items={[
@@ -83,7 +105,7 @@ function RestoreFacts({
             date: fileDate,
           }),
         },
-        ...countItems(summary),
+        ...countItems(summary, isPlayerPlain),
         {
           term: sentence('crossCutting.statusPlayersDeletedAgain'),
           details: formatCount(summary.playersDeletedAgain),
@@ -143,17 +165,24 @@ function EventsToCheck({ events }: Readonly<{ events: readonly NamedEvent[] }>):
 function RestoreOnRecord({
   summary,
   events,
+  isPlayerPlain,
   context,
 }: Readonly<{
   summary: RestoreSummary;
   events: readonly NamedEvent[];
+  isPlayerPlain: boolean;
   context: StatusContext;
 }>): ReactNode {
   const { zone } = context;
   const fileDate = formatInstant(summary.backupCreatedAt, zone, 'short');
   return (
     <>
-      <RestoreFacts summary={summary} fileDate={fileDate} context={context} />
+      <RestoreFacts
+        summary={summary}
+        fileDate={fileDate}
+        isPlayerPlain={isPlayerPlain}
+        context={context}
+      />
       {warningsOf(summary, fileDate, zone).map((warning) => (
         <Notice key={warning} tone="warning" message={warning} />
       ))}
@@ -184,6 +213,7 @@ export async function RestoreSection(): Promise<ReactNode> {
         <RestoreOnRecord
           summary={summary}
           events={await eventsToCheck(summary, context)}
+          isPlayerPlain={await isPlayerLabeledAbove(context)}
           context={context}
         />
       )}

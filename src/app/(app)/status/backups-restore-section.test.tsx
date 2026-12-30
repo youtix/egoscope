@@ -190,6 +190,23 @@ describe('RestoreSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
   });
 
+  it('[IHM-15] [CL-IHM-26] opens the definition of the followed players from their count, and writes it plain once the refetch form above labels the term first', async () => {
+    await db.insert(restoreReports).values(report());
+
+    const view = render(await RestoreSection());
+    expect(screen.getByRole('button', { name: 'Players' })).toHaveAttribute(
+      'popovertarget',
+      screen.getByText(definition('followedPlayer').text).id,
+    );
+    view.unmount();
+
+    await insertPlayer(db);
+    await show();
+    expect(screen.queryByRole('button', { name: 'Players' })).not.toBeInTheDocument();
+    expect(screen.queryByText(definition('followedPlayer').text)).not.toBeInTheDocument();
+    expect(facts()[2]).toStrictEqual(['Players', '41']);
+  });
+
   it.each([
     ['the ledger was not carried over', { ledgerCarriedOver: false }, LEDGER_LOST],
     ['the file is older than the horizon', { olderThanHorizon: true }, BEYOND_HORIZON],
@@ -239,7 +256,7 @@ describe('RestoreSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'Last restore',
         'RestoredSun 22 Nov 2026, 05:003 days ago',
         `File restoredBackup of ${FILE_DATE}`,
-        `Players${definition('followedPlayer').text}41`,
+        'Players41',
         `Events${definition('event').text}1,234`,
         `Cases${definition('case').text}987`,
         `Research results${definition('researchResult').text}56`,
