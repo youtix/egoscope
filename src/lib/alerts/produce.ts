@@ -6,10 +6,10 @@
 // the joinings are returned for the notifications to name them.
 import 'server-only';
 
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 
 import { isProfiled } from '@/lib/backtests';
-import { followedPlayers } from '@/lib/db';
+import { events, followedPlayers } from '@/lib/db';
 import { getEvent } from '@/lib/events';
 import { get } from '@/lib/players';
 import { err, ok } from '@/lib/result';
@@ -46,6 +46,27 @@ export type Placement =
 
 /** An event that a sheet may hold, with its player's current team. */
 type Placeable = Readonly<{ event: PlaceableEvent; teamId: number | null }>;
+
+/**
+ * Locks the row of the player of the event `eventId` until `tx` ends, before the event or
+ * the player is judged (ALE-01, ALE-03): the placements of one player wait for one another,
+ * and what follows reads a dismissal, an erasure, a pause or a withdrawal that committed
+ * while the lock was awaited. `no key update`, neither weaker nor stronger: two placements
+ * would both hold a share lock, and `update` would block the key check of a recalculation or
+ * a fetch that inserts rows of that player, and could deadlock with it. No test on one
+ * connection can tell.
+ */
+async function lockPlayerOf(tx: Transaction, eventId: number): Promise<void> {
+  const ofEvent = tx
+    .select({ playerId: events.playerId })
+    .from(events)
+    .where(eq(events.id, eventId));
+  await tx
+    .select({ id: followedPlayers.id })
+    .from(followedPlayers)
+    .where(inArray(followedPlayers.id, ofEvent))
+    .for('no key update');
+}
 
 /** The event `eventId` when it is one that a sheet holds: detected or calendar-derived, not dismissed. */
 async function placeableEventOf(
@@ -110,16 +131,10 @@ function groupingEventOf(event: PlaceableEvent, expected: EventExpectedGame | nu
 }
 
 /**
- * Where the grouping puts the event (ALE-03, CL-ALE-21), its player's row locked first so
- * that his placements wait for one another: what its expected game is read from, and the
- * game a detected event expects at detection, read once here.
+ * Where the grouping puts the event (ALE-03, CL-ALE-21): what its expected game is read
+ * from, and the game a detected event expects at detection, read once here.
  */
 async function groupingOf(tx: Transaction, event: PlaceableEvent) {
-  await tx
-    .select({ id: followedPlayers.id })
-    .from(followedPlayers)
-    .where(eq(followedPlayers.id, event.playerId))
-    .for('update');
   const subject = subjectOf(event);
   const detected = subject.origin === 'detected' ? await eventExpectedGame(tx, subject) : null;
   const sheets = await groupingSheets(tx, event.playerId);
@@ -133,13 +148,16 @@ async function groupingOf(tx: Transaction, event: PlaceableEvent) {
  * otherwise, the player's placements waiting for one another, it joins the sheet of his
  * whose game at detection is its expected game at detection, a calendar-derived event's
  * being its derived game, or gets a new sheet, related to his sheets already ending on its
- * game. The facts follow `trigger`.
+ * game. The facts follow `trigger`. A caller that places events of several players in one
+ * transaction locks their rows itself first, `no key update` and in ascending identifier:
+ * the lock taken here is then already granted.
  */
 export async function placeSheetEvent(
   tx: Transaction,
   eventId: number,
   trigger: PlacementTrigger,
 ): Promise<Placement> {
+  await lockPlayerOf(tx, eventId);
   const eligible = await eligibleEventOf(tx, eventId);
   if (!eligible.ok) {
     return { kind: 'not_placed', reason: eligible.error };

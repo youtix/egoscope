@@ -1,11 +1,19 @@
 import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { alertSheetCaveats, alertSheetUpdates, createTestDatabase, games } from '@/lib/db';
+import {
+  alertSheetCaveats,
+  alertSheetUpdates,
+  createTestDatabase,
+  eventTypes,
+  games,
+} from '@/lib/db';
+import { getEvent } from '@/lib/events';
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
   insertDetectedEvent,
+  insertEventMark,
   insertEventType,
   insertExpectedGame,
   insertLeagueSeason,
@@ -21,6 +29,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { rewriteCaveats, writeCaveats } from './caveat-rows';
 import { sheetCaveatSet } from './produce-caveats';
+import { joinSheet } from './produce-sheet';
 
 import type { CaveatScope } from './caveat-rows';
 import type { AlertSheetRow } from './types';
@@ -51,11 +60,13 @@ const near = (playerEventId: number): Caveat => ({
 
 describe('the caveat rows of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   let db: Database;
+  let clock: ReturnType<typeof fixedClock>;
   let playerId: string;
   let sheet: AlertSheetRow;
 
   beforeEach(async () => {
-    const restoreClock = installFakeClock(fixedClock(AT));
+    clock = fixedClock(AT);
+    const restoreClock = installFakeClock(clock);
     const database = await createTestDatabase();
     db = database.db;
     await insertEventType(db);
@@ -204,10 +215,27 @@ describe('the caveat rows of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
     });
   });
 
+  /** Stores the whole caveat set of the sheet as it stands, as its production does. */
+  const storeCaveats = async () =>
+    db.transaction(async (tx) => {
+      const caveats = await sheetCaveatSet(tx, sheet);
+      await writeCaveats(tx, { sheetId: sheet.id, caveats, at: new Date(AT) }, { kind: 'whole' });
+    });
+  /** Places the event `playerEventId` on the sheet, as a placement that joins it does. */
+  const join = async (playerEventId: number) =>
+    db.transaction(async (tx) => {
+      const event = await getEvent(tx, playerEventId);
+      if (event?.origin !== 'detected') {
+        throw new Error(`event ${String(playerEventId)} is not a detected one`);
+      }
+      await joinSheet(tx, { sheetId: sheet.id, event }, { kind: 'owner_action' });
+    });
+
   describe('recomputing them when an event joins', () => {
     let gameId: number;
     let tipOff: number;
     let sectionId: number;
+    let firstEventId: number;
 
     beforeEach(async () => {
       await insertLeagueSeason(db, '2026-27');
@@ -216,7 +244,8 @@ describe('the caveat rows of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       await db.update(games).set({ phase: 'playoffs' }).where(eq(games.id, gameId));
       ({ id: sectionId } = await insertSheetSection(db, { alertSheetId: sheet.id }));
       await insertSheetSnapshot(db, { owner: { sectionId } });
-      await insertSheetEvent(db, { sectionId, playerEventId: await eventId() });
+      firstEventId = await eventId();
+      await insertSheetEvent(db, { sectionId, playerEventId: firstEventId });
       await insertExpectedGame(db, { alertSheetId: sheet.id, gameId });
     }, DATABASE_TEST_TIMEOUT_MS);
 
@@ -230,10 +259,7 @@ describe('the caveat rows of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
      */
     async function afterJoining(at: number, isElimination: Readonly<{ before: boolean }>) {
       await setElimination(isElimination.before);
-      await db.transaction(async (tx) => {
-        const caveats = await sheetCaveatSet(tx, sheet);
-        await writeCaveats(tx, { sheetId: sheet.id, caveats, at: new Date(AT) }, { kind: 'whole' });
-      });
+      await storeCaveats();
       await setElimination(!isElimination.before);
       const playerEventId = await eventId(NEAR_THRESHOLD);
       const overrides = { detectionConfidenceAtIssue: NEAR_THRESHOLD };
@@ -294,6 +320,35 @@ describe('the caveat rows of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       expect(names).toStrictEqual([
         ['effect_direction', MEDIA_STORM],
         ['known_context', null],
+        ['several_events', null],
+        ['confidence_near_threshold', playerEventId],
+      ]);
+    });
+
+    it('[ALE-16] [ALE-24] keeps the late caveat of a late sheet that an event joins before the tip-off of its current game', async () => {
+      sheet = { ...sheet, isLate: true };
+      const { names, playerEventId } = await afterJoining(tipOff - 1, { before: true });
+      expect(names).toStrictEqual([
+        ['effect_direction', MEDIA_STORM],
+        ['late_sheet', null],
+        ['several_events', null],
+        ['confidence_near_threshold', playerEventId],
+      ]);
+    });
+
+    it('[ALE-19] [ALE-20] [CL-ALE-07] adds, for an event placed after the tip-off in the section of its type, neither what the type nor what another event gained since', async () => {
+      await setElimination(false);
+      await storeCaveats();
+      clock.advance(tipOff + HOUR_MS - AT);
+      await db
+        .update(eventTypes)
+        .set({ switchedOffCriterion: 'unusual_stakes' })
+        .where(eq(eventTypes.id, MEDIA_STORM));
+      await insertEventMark(db, { playerEventId: firstEventId });
+      const playerEventId = await eventId(NEAR_THRESHOLD);
+      await join(playerEventId);
+      expect(await namesOf(sheet.id)).toStrictEqual([
+        ['effect_direction', MEDIA_STORM],
         ['several_events', null],
         ['confidence_near_threshold', playerEventId],
       ]);

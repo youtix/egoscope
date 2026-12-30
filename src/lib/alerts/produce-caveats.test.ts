@@ -6,6 +6,7 @@ import {
   BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertAlertSheet,
+  insertCalendarCase,
   insertCalendarType,
   insertDetectedEvent,
   insertEventMark,
@@ -311,6 +312,31 @@ describe('the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       [OPPOSITE, { kind: 'type_not_covered', eventTypeId: MEDIA_STORM }],
       [{ ...OPPOSITE, eventTypeId: BIRTHDAY }],
       [OPPOSITE, { kind: 'confounder_not_separable', eventTypeId: MEDIA_STORM }],
+    ]);
+  });
+
+  it('[CL-ALE-13] [ALE-16] gives a calendar-derived event no confidence and no dating caveat, whatever its rows hold', async () => {
+    const { gameId } = await teamOneGameOn(db, '2026-11-10');
+    const { sheet } = await sheetWith({ snapshots: [MEDIUM_A] });
+    const birthday = await insertCalendarCase(db, {
+      playerId,
+      derivedGameId: gameId,
+      createdAt: AT,
+    });
+    const section = await insertSheetSection(db, {
+      alertSheetId: sheet.id,
+      overrides: { kind: 'later_event', eventTypeId: BIRTHDAY },
+    });
+    await insertSheetEvent(db, {
+      sectionId: section.id,
+      playerEventId: birthday.event.id,
+      overrides: { detectionConfidenceAtIssue: NEAR_THRESHOLD },
+    });
+    await insertEventMark(db, { playerEventId: birthday.event.id });
+    expect(await caveatsOf(sheet)).toStrictEqual([
+      OPPOSITE,
+      { ...EITHER_WAY, eventTypeId: BIRTHDAY },
+      { kind: 'several_events' },
     ]);
   });
 

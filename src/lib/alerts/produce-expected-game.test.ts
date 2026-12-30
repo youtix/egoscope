@@ -175,7 +175,7 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
     expect(passed).toStrictEqual([nov7.gameId, nov7.gameId]);
   });
 
-  it('[ALE-15] [CL-ALE-02] names the latest of two games of the reference day as passed, and no other team’s game', async () => {
+  it('[ALE-15] [CL-ALE-02] names the latest of two games of the reference day as passed, the greater number of two that start together, and no other team’s game', async () => {
     const nov7 = await teamOneGameOn(db, '2026-11-07');
     const nov13 = await teamOneGameOn(db, '2026-11-13');
     const [other] = await db
@@ -199,8 +199,13 @@ describe('the expected game of an event on a sheet', { timeout: DATABASE_TEST_TI
     await startAfter(nov13.gameId, 1);
     await startAfter(other?.id ?? 0, 2);
     const referenceAt = toEpochMs(nov7.scheduledStartAt + 3 * MINUTE_MS);
-    const expected = await read({ origin: 'detected', playerId: P01, referenceAt });
-    expect(expected.state === 'current' && expected.passedGameId).toBe(nov13.gameId);
+    const passed = async () => {
+      const expected = await read({ origin: 'detected', playerId: P01, referenceAt });
+      return expected.state === 'current' && expected.passedGameId;
+    };
+    expect(await passed()).toBe(nov13.gameId);
+    await startAfter(nov13.gameId, 0);
+    expect(await passed()).toBe(Math.max(nov7.gameId, nov13.gameId));
   });
 
   it('[CL-ALE-02] names no game whose time is to be determined, or that was postponed or canceled, as passed', async () => {

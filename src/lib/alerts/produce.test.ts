@@ -10,6 +10,7 @@ import {
   alertSheetSnapshots,
   alertSheetUpdates,
   createTestDatabase,
+  events,
   followedPlayers,
   generalTrends,
   outboxFacts,
@@ -40,7 +41,7 @@ import { get } from './sheet-detail';
 
 import type { PlacementTrigger } from './produce-facts';
 import type { AlertSheetDetail } from './sheet-detail';
-import type { Database, events } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 
 // Sunday 8 November 2026, noon in New York: team 1 plays next on the 10th, then the 13th.
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
@@ -125,6 +126,18 @@ const TREND_SNAPSHOT_A = {
   validCaseThreshold: null,
   computedAt: COMPUTED_AT.getTime(),
 };
+
+// The lock of the row of an event's player, as the database receives it.
+const PLAYER_LOCK =
+  'select "id" from "followed_players" where "followed_players"."id" in (select "player_id" from "events" where "events"."id" = $1) for no key update';
+
+/** Hands `onStatement` every statement that `tx` sends from now on, right before it is sent. */
+function watchStatements(
+  tx: Transaction,
+  onStatement: (query: string, params: readonly unknown[]) => void,
+): void {
+  Object.assign(tx._.session, { logger: { logQuery: onStatement } });
+}
 
 /** The first section of `sheet`, which every produced sheet has. */
 function firstSectionOf(sheet: AlertSheetDetail) {
@@ -369,6 +382,50 @@ describe('placing an event on an alert sheet', { timeout: DATABASE_TEST_TIMEOUT_
     ]);
     const { sheets } = await everything();
     expect(sheets).toStrictEqual([]);
+  });
+
+  it('[ALE-01] [ALE-03] locks the row of the player before it reads or writes anything else', async () => {
+    const eventId = await detected();
+    const statements: { query: string; params: readonly unknown[] }[] = [];
+    const placement = await db.transaction(async (tx) => {
+      watchStatements(tx, (query, params) => {
+        statements.push({ query, params });
+      });
+      return placeSheetEvent(tx, eventId, PASS);
+    });
+    expect(placement.kind).toBe('produced');
+    expect(statements[0]).toStrictEqual({ query: PLAYER_LOCK, params: [eventId] });
+    expect(statements.some(({ query }) => query.startsWith('insert into "alert_sheets"'))).toBe(
+      true,
+    );
+  });
+
+  it('[ALE-01] gives nothing to an event dismissed while its placement waits for the lock of the player', async () => {
+    const eventId = await detected();
+    const before = await everything();
+    const dismissals: Promise<unknown>[] = [];
+    const placement = await db.transaction(async (tx) => {
+      watchStatements(tx, (query) => {
+        if (query !== PLAYER_LOCK) {
+          return;
+        }
+        const dismissal = tx
+          .update(events)
+          .set({
+            detectedStatus: 'dismissed',
+            dismissalReason: 'not_an_event',
+            dismissedAt: new Date(NOW),
+          })
+          .where(eq(events.id, eventId));
+        dismissals.push(dismissal.execute());
+      });
+      const answer = await placeSheetEvent(tx, eventId, PASS);
+      await Promise.all(dismissals);
+      return answer;
+    });
+    expect(dismissals).toHaveLength(1);
+    expect(placement).toStrictEqual({ kind: 'not_placed', reason: 'event_dismissed' });
+    expect(await everything()).toStrictEqual(before);
   });
 
   it('[ALE-20] [ALE-03] changes nothing when the event is already on a sheet', async () => {
