@@ -95,11 +95,14 @@ describe('findStructureViolations', () => {
     'src/lib/env/common.cts',
     'src/app/players/view.jsx',
     'scripts/tool.mjs',
-  ])('accepts only .ts and .tsx code in src/ and scripts/: rejects %s', (path) => {
-    expect(problemsFor([...VALID_LAYOUT, path])).toStrictEqual([
-      `${path}: Code in src/ and scripts/ is .ts or .tsx: .mts, .cts and JavaScript files escape the checks.`,
-    ]);
-  });
+  ])(
+    '[TRV-20] [CA-TRV-05] accepts only .ts and .tsx code in src/ and scripts/: rejects %s',
+    (path) => {
+      expect(problemsFor([...VALID_LAYOUT, path])).toStrictEqual([
+        `${path}: Code in src/ and scripts/ is .ts or .tsx: .mts, .cts and JavaScript files escape the checks.`,
+      ]);
+    },
+  );
 
   it.each([
     'src/lib/stats-engine/chart.tsx',

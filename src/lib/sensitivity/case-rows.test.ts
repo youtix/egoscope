@@ -337,7 +337,7 @@ describe('the rows of an evaluated case', { timeout: DATABASE_TEST_TIMEOUT_MS },
     { recorded: 'a calendar-derived event at its game’s tip-off', offset: 0 },
     { recorded: 'a detected event', offset: null },
   ] as const)(
-    '[CL-VUE-13] [SUI-04] [SUI-05] gives the new case of $recorded its origin and creation instant',
+    '[CL-VUE-13] [SUI-01] [SUI-04] [SUI-05] gives the new case of $recorded its origin and creation instant',
     async ({ offset }) => {
       const game = await freeGame();
       const createdAt = new Date(toEpochMs(game.tipOff + (offset ?? -1) * MINUTE_MS));

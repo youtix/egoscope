@@ -67,7 +67,7 @@ test.describe('the Lot 1 routes', () => {
   test.describe.configure({ timeout: ROUTE_TEST_MS });
 
   for (const route of LOT_1_ROUTES) {
-    test(`[IHM-64] [IHM-04] shows "${route.heading}" at ${route.address}, inside the Lot 1 navigation, and asks the server nothing for ten minutes`, async ({
+    test(`[IHM-64] [IHM-04] shows the built screen "${route.heading}" at ${route.address}, inside the Lot 1 navigation, and asks the server nothing for ten minutes`, async ({
       page,
       instance,
     }) => {
@@ -76,7 +76,8 @@ test.describe('the Lot 1 routes', () => {
       const contacted = page.waitForResponse(
         (response) => new URL(response.url()).pathname === '/api/health',
       );
-      await visit(page, instance.seed, route);
+      const { address, kind } = await visit(page, instance.seed, route);
+      expect(kind, `${address} still shows a placeholder`).toBe('built');
       await contacted;
       await expect(barLinks(page)).toHaveText(BAR, { timeout: WATCHED_ASSERTION_MS });
 
