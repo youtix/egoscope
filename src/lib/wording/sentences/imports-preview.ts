@@ -52,5 +52,17 @@ export const importsPreviewSentences = {
     'This result holds no event. An empty history over several seasons is unusual for a much-covered player: check that the research covered the whole period.',
   resultWarnings: '{k} {k|warning|warnings} on the whole result',
 
+  // preview form: the update that a changed choice puts in the place of the save, with why;
+  // the titles of a refused update and of a refused save; and a preview that a save found out
+  // of date, whose result is now refused whole, with the number of its blocking errors
+  // (IMP-09, IHM-29, IHM-58, CL-IHM-18)
+  previewFormUpdate: 'Update the preview',
+  previewFormChanged: 'A choice has changed: update the preview to see what a save would do.',
+  previewFormNotUpdated: 'The preview was not updated',
+  previewFormNotSaved: 'The result was not saved',
+  previewFormNowRefused:
+    'This changed on another device or in a scheduled task, and the whole result is now refused: nothing of it can be saved.',
+  previewFormBlockingErrors: '{k} blocking {k|error|errors}, listed below',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
