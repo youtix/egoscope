@@ -12,6 +12,11 @@ export type OnlineOnlySubmitProps = Readonly<{
   label: string;
   /** Why the action is not available online either, such as before any type is validated. */
   disabledReason?: string;
+  /**
+   * Called at each press, before the form is sent: how a form with several submit buttons
+   * learns that this one sent it. A press made before the page's code has loaded calls nothing.
+   */
+  onClick?: () => void;
 }>;
 
 /**
@@ -20,7 +25,11 @@ export type OnlineOnlySubmitProps = Readonly<{
  * even with the Enter key, and keeps what was typed; nothing is sent later, the owner
  * submitting again once the network returns (H-IHM-07).
  */
-export function OnlineOnlySubmit({ label, disabledReason }: OnlineOnlySubmitProps): ReactNode {
+export function OnlineOnlySubmit({
+  label,
+  disabledReason,
+  onClick,
+}: OnlineOnlySubmitProps): ReactNode {
   const isOffline = useOnlineStatus() === 'offline';
   const reason = isOffline ? sentence('interface.unavailableOffline') : disabledReason;
   return (
@@ -29,6 +38,7 @@ export function OnlineOnlySubmit({ label, disabledReason }: OnlineOnlySubmitProp
       label={label}
       variant="primary"
       {...(reason !== undefined && { disabledReason: reason })}
+      {...(onClick !== undefined && { onClick })}
     />
   );
 }
