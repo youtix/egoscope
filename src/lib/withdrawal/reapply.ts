@@ -1,7 +1,7 @@
 // The re-application of the withdrawal ledger to the data that a restore has just loaded
 // (CL-TRV-06; operations.md section 2.5, steps 4 and 5): the players to delete again, the
-// judgment of the other players' events against the fingerprints, then the erasures, the
-// counter and the full recalculation, in the restore's own transaction. The hashes of the
+// judgment of the other players' events against the fingerprints recorded since the backup,
+// then the erasures, the counter and the full recalculation, in the restore's own transaction. The hashes of the
 // ledger cannot be read back, so a fingerprint is found by asking for the days around an
 // event, never by listing the fingerprints (ADR 0017).
 import 'server-only';
@@ -20,12 +20,13 @@ import { requestFullRecalculation } from '@/lib/sensitivity';
 import { addDays, userDay } from '@/lib/time';
 
 import { erasePlayer } from './player-data';
+import { reapplicationStart } from './reapply-since';
 import { eraseEventWithScope } from './withdraw';
 
 import type { ArchiveManifest, LedgerReapplied } from '@/lib/backups';
 import type { Transaction } from '@/lib/db';
 import type { FingerprintSubject } from '@/lib/events';
-import type { IsoDate } from '@/lib/time';
+import type { EpochMs, IsoDate } from '@/lib/time';
 
 // The variant of both erasures: no ledger entry, no growth of the counter, no journal
 // entry, no job and no Telegram step (sensitive-data.md sections 2.1 and 2.2).
@@ -65,12 +66,13 @@ async function playersToDelete(tx: Transaction): Promise<readonly string[]> {
 }
 
 /**
- * The restored events, of every origin and state, that have a fingerprint on their day or
- * within their window, those of the players `except` left out.
+ * The restored events, of every origin and state, that have a fingerprint recorded after
+ * `since` on their day or within their window, those of the players `except` left out.
  */
 async function eventsNearFingerprints(
   tx: Transaction,
   except: readonly string[],
+  since: EpochMs,
 ): Promise<readonly RestoredEvent[]> {
   const rows = await tx
     .select({
@@ -86,6 +88,7 @@ async function eventsNearFingerprints(
   const matches = await matchesWithdrawalFingerprint(
     tx,
     restored.map(({ subject }) => subject),
+    since,
   );
   return restored.filter((_, index) => matches[index] !== 'none');
 }
@@ -115,17 +118,22 @@ const fingerprintOf = ({ subject }: WindowDay): string =>
   `${subject.playerId}|${subject.eventTypeId}|${subject.reference}`;
 
 /**
- * Judges the events of every player but `except` against the live fingerprints (CL-TRV-06,
- * CL-DSN-06), in a number of statements that does not grow with them: the one event on the
- * day of a fingerprint is to withdraw again, and leaves the others of its window alone;
- * several on that day, or none but some within the window, are to check. An event to
- * withdraw under one fingerprint is not to check for another.
+ * Judges the events of every player but `except` against the live fingerprints recorded
+ * after `since` (CL-TRV-06, CL-DSN-06), in a number of statements that does not grow with
+ * them: the one event on the day of a fingerprint is to withdraw again, and leaves the
+ * others of its window alone; several on that day, or none but some within the window, are
+ * to check. An event to withdraw under one fingerprint is not to check for another.
  */
-async function judgeEvents(tx: Transaction, except: readonly string[]): Promise<Judgment> {
-  const days = await windowDaysOf(tx, await eventsNearFingerprints(tx, except));
+async function judgeEvents(
+  tx: Transaction,
+  except: readonly string[],
+  since: EpochMs,
+): Promise<Judgment> {
+  const days = await windowDaysOf(tx, await eventsNearFingerprints(tx, except, since));
   const matches = await matchesWithdrawalFingerprint(
     tx,
     days.map(({ subject }) => subject),
+    since,
   );
   const withdrawnDays = days.filter((_, index) => matches[index] === 'exact');
   const toWithdraw = new Set<number>();
@@ -188,9 +196,10 @@ async function eraseAgain(
  * Re-applies the withdrawal ledger to the data that a restore has loaded, in the restore's
  * transaction `tx` (TRV-53, CL-TRV-06, CL-DSN-04, CL-DSN-08, CL-SEN-18; operations.md
  * section 2.5, steps 4 and 5): deletes again, with the scope of JOU-24, each restored
- * player that a deleted-player entry matches, whatever their status; withdraws again, with
- * the scope of DSN-27, the one restored event of a fingerprint's player and type on its
- * day, and gives the events to check when several are on that day, or none is but some are
+ * player that a deleted-player entry matches, whatever their status and the entry's
+ * instant; withdraws again, with the scope of DSN-27, the one restored event of a
+ * fingerprint's player and type on its day, by the fingerprints recorded since the backup
+ * alone (`reapplicationStart`), and gives the events to check when several are on that day, or none is but some are
  * within the correspondence window; keeps the larger of the counter and the one that
  * `backup` held; and records one full recalculation, whatever it re-applied, which it does
  * not run. It judges every event before it erases any, and locks all the event rows that it
@@ -203,7 +212,7 @@ export async function reapplyLedger(
   backup: ArchiveManifest,
 ): Promise<LedgerReapplied> {
   const playerIds = await playersToDelete(tx);
-  const { toWithdraw, toCheck } = await judgeEvents(tx, playerIds);
+  const { toWithdraw, toCheck } = await judgeEvents(tx, playerIds, reapplicationStart(backup));
   await lockEventsToErase(tx, playerIds, toWithdraw);
   await eraseAgain(tx, playerIds, toWithdraw);
   await keepWithdrawnCountAtLeast(tx, backup.withdrawnEventCount);

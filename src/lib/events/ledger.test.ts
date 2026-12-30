@@ -340,6 +340,20 @@ describe('the withdrawal ledger', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       );
     });
 
+    it('[CL-TRV-06] [CL-DSN-07] answers only by the fingerprints recorded after the instant given, one recorded at that instant left out, and by all of them without it', async () => {
+      await withdraw(subject(DAY));
+      const subjects = [subject(DAY), subject('2026-03-03')];
+      const since = async (instant: EpochMs) => matchesWithdrawalFingerprint(db, subjects, instant);
+
+      await expect(since(toEpochMs(AT - 1))).resolves.toStrictEqual(['exact', 'window']);
+      await expect(since(AT)).resolves.toStrictEqual(['none', 'none']);
+      await expect(match(...subjects)).resolves.toStrictEqual(['exact', 'window']);
+
+      await withdraw(subject(DAY), LATER);
+
+      await expect(since(AT)).resolves.toStrictEqual(['exact', 'window']);
+    });
+
     it('answers an empty list without a query', async () => {
       const { db: refusing, attempts } = noQueryDatabase();
 
