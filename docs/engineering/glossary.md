@@ -1093,7 +1093,7 @@ Decisions:
 | sauvegarde, renouvellement (des sauvegardes)                                          | backup, backup renewal                                            | `Backup`                                                                        | Backup                  | Full, automatic, weekly, encrypted, kept outside the database; 8 kept, the oldest replaced (renewal).                                                                                                               | TRV-50, Q-TRV-01                  |
 | espace de sauvegarde                                                                  | backup storage                                                    | —                                                                               | —                       | Private storage receiving the encrypted backups.                                                                                                                                                                    | TRV-50, TRV-75                    |
 | sauvegarde en échec                                                                   | backup failed                                                     | `backup_failed`                                                                 | Backup failed           | Incident.                                                                                                                                                                                                           | TRV-50                            |
-| export complet, exports partiels, tableur, format ouvert et documenté                 | full export, partial exports, spreadsheet, open documented format | `backups.exportAll()`, `backups.exportPartial(kind)` (`ExportKind`, section 11) | Export                  | Full export in an open documented format; spreadsheet exports of players, events, cases, profiles.                                                                                                                  | TRV-52                            |
+| export complet, exports partiels, tableur, format ouvert et documenté                 | full export, partial exports, spreadsheet, open documented format | `backups.exportAll()`, `backups.exportPartial(kind)` (`ExportKind` section 4.1) | Export                  | Full export in an open documented format; spreadsheet exports of players, events, cases, profiles.                                                                                                                  | TRV-52                            |
 | rappel d'export                                                                       | export reminder                                                   | `export_reminder`                                                               | Export reminder         | After 30 days without an export.                                                                                                                                                                                    | TRV-54                            |
 | restauration, bilan (de restauration), cohérence des données                          | restore, restore summary, data consistency                        | —                                                                               | Restore                 | Into the current database, whose application data it replaces, or a new empty one (CL-TRV-06); then a consistency check and counts.                                                                                 | TRV-53                            |
 | mise à jour (de l'application), structure des données, retour à la version précédente | app update, data structure, rollback                              | —                                                                               | —                       | A structure change triggers a backup, then the app's own migration.                                                                                                                                                 | TRV-55, TRV-76, TRV-77            |
@@ -2577,6 +2577,35 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | samedi         | `saturday`  | Saturday  |
 | dimanche       | `sunday`    | Sunday    |
 | tous les jours | `every_day` | every day |
+
+`BackupKind` — TRV-50, CL-TRV-04 (the scheduled backup is stored as `weekly`, even when `backups.weekday` makes it run every day)
+
+| French                | Code value      | UI label         |
+| --------------------- | --------------- | ---------------- |
+| planifiée             | `weekly`        | Scheduled        |
+| à la demande          | `manual`        | On demand        |
+| avant une mise à jour | `before_update` | Before an update |
+
+`BackupFailureCause` — TRV-50, CL-TRV-04
+
+| French                    | Code value            | UI label                         |
+| ------------------------- | --------------------- | -------------------------------- |
+| clé de sauvegarde absente | `missing_key`         | Backup key missing               |
+| jeton absent ou refusé    | `missing_token`       | Storage token missing or refused |
+| espace injoignable        | `storage_unreachable` | Storage unreachable              |
+| espace non privé          | `storage_not_private` | Storage not private              |
+| échec du dépôt            | `upload_failed`       | Upload failed                    |
+| échec de la vérification  | `verification_failed` | Verification failed              |
+
+`ExportKind` — TRV-52
+
+| French         | Code value | UI label    |
+| -------------- | ---------- | ----------- |
+| export complet | `full`     | Full export |
+| joueurs        | `players`  | Players     |
+| événements     | `events`   | Events      |
+| cas            | `cases`    | Cases       |
+| profils        | `profiles` | Profiles    |
 
 `InstallationCheckResult` — TRV-47
 
@@ -4568,13 +4597,12 @@ Points the specs, the decisions and the rulings leave open, each with its provis
 
 Stored sets still to add. The data model defines these sets, which this file does not list yet; until a task adds one here with its labels, its values are the data model's (section 1, ownership). The core chapters list theirs in the data model README, section 6; the Lot 2 chapters in their own modeling choices:
 
-- core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; `BackupKind`, the backup failure causes, `ExportKind`, the restore `source_kind`, `lot2_object_kind` and the export format;
+- core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; the restore `source_kind`, `lot2_object_kind` and the export format;
 - detection: `ArticlePartStatus`, `QueueEntryKind`, `UserClassificationAction`, `FactKind` (`detection.md`, choice 12; `FactNovelty` has its row in section 3.9);
 - alert sheets: `AlertSheetSectionKind`, `SnapshotKind`, `AlertSheetUpdateKind` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason`, `ExpectedGameChangeReason` and `KnownContextReason` have their sets in section 4.1);
 - notifications: `NotificationDiscardReason` (`notifications.md`, choice 8).
 
 These sets are shown to the owner, each by the requirement cited; the task that builds the screen or message showing one adds its labels here in its own pull request, and a task that displays a value of any other set of these lists adds that set here first:
 
-- `ExportKind`: the full export and the partial exports the owner chooses from (TRV-52, row « export complet »);
 - `AlertSheetUpdateKind`: the entries of a sheet's update journal (ALE-20 to ALE-31; "Updates", section 3.10);
 - `NotificationDiscardReason`: the reason of a discarded message, "daily cap" among them (TEL-22, TEL-26; section 3.12).

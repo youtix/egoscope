@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { asc, eq, max, sql } from 'drizzle-orm';
+import { asc, desc, eq, max, ne, sql } from 'drizzle-orm';
 
 import {
   backtestRequests,
@@ -188,6 +188,24 @@ export async function lastExport(db: Reader): Promise<EpochMs | null> {
     .where(eq(exportDownloads.kind, 'full'));
   const at = last?.at ?? null;
   return at === null ? null : toEpochMs(at.getTime());
+}
+
+/** A partial export downloaded: its kind, and the instant at which its file was sent whole. */
+export type PartialExport = Readonly<{ kind: ExportKind; at: EpochMs }>;
+
+/**
+ * The last partial export downloaded, which the status screen shows beside the full one,
+ * the later record deciding between two of the same instant; null when none was (TRV-46,
+ * TRV-52).
+ */
+export async function lastPartialExport(db: Reader): Promise<PartialExport | null> {
+  const [last] = await db
+    .select({ kind: exportDownloads.kind, at: exportDownloads.downloadedAt })
+    .from(exportDownloads)
+    .where(ne(exportDownloads.kind, 'full'))
+    .orderBy(desc(exportDownloads.downloadedAt), desc(exportDownloads.id))
+    .limit(1);
+  return last === undefined ? null : { kind: last.kind, at: toEpochMs(last.at.getTime()) };
 }
 
 /** The instant of the first start, from which the reminder counts when no full export was made. */

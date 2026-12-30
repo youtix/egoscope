@@ -6,6 +6,7 @@ import { alertsSentences } from './sentences/alerts';
 import { backtestsSentences } from './sentences/backtests';
 import { collectionSentences } from './sentences/collection';
 import { crossCuttingSentences } from './sentences/cross-cutting';
+import { crossCuttingStatusSentences } from './sentences/cross-cutting-status';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
 import { importsPreviewSentences } from './sentences/imports-preview';
@@ -53,7 +54,7 @@ const SENTENCES = {
   notifications: notificationsSentences,
   interface: { ...interfaceSentences, ...interfaceSettingsSentences },
   sensitiveData: sensitiveDataSentences,
-  crossCutting: crossCuttingSentences,
+  crossCutting: { ...crossCuttingSentences, ...crossCuttingStatusSentences },
 } as const;
 
 type Sentences = typeof SENTENCES;

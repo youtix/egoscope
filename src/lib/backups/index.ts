@@ -6,9 +6,9 @@
 export { exportAll, exportJournal, exportPartial, isExportKind } from './export';
 export type { Download, JournalExportRequest } from './export';
 
-// queries.ts: lastExport, exportReminderDue (F-export)
-export { exportReminderDue, lastExport } from './queries';
-export type { ExportKind, PartialExportKind } from './queries';
+// queries.ts: lastExport, exportReminderDue (F-export), lastPartialExport (SX-status-backups)
+export { exportReminderDue, lastExport, lastPartialExport } from './queries';
+export type { ExportKind, PartialExport, PartialExportKind } from './queries';
 
 // F-backups: runBackup, pruneBackups, fingerprintHorizon, storedBackups, checkStorage,
 //   lastBackup, beforeMigration

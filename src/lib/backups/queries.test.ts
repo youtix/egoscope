@@ -4,7 +4,7 @@ import { createTestDatabase, exportDownloads, incidents, installation } from '@/
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { exportReminderDue, lastExport } from './queries';
+import { exportReminderDue, lastExport, lastPartialExport } from './queries';
 
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
@@ -35,7 +35,7 @@ describe('the export reminder', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return db.transaction(async (tx) => exportReminderDue(tx, { now: at, passId: PASS_ID }));
   }
 
-  async function download(kind: 'full' | 'cases', at: EpochMs): Promise<void> {
+  async function download(kind: 'full' | 'cases' | 'players', at: EpochMs): Promise<void> {
     await db.insert(exportDownloads).values({ kind, downloadedAt: new Date(at) });
   }
 
@@ -50,6 +50,28 @@ describe('the export reminder', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await download('cases', daysAfter(FIRST_START, 5));
 
     await expect(lastExport(db)).resolves.toBe(daysAfter(FIRST_START, 3));
+  });
+
+  it('[TRV-52] gives no last partial export before one is downloaded, then the latest one with its kind, whatever the full ones', async () => {
+    await expect(lastPartialExport(db)).resolves.toBeNull();
+    await download('players', daysAfter(FIRST_START, 4));
+    await download('cases', daysAfter(FIRST_START, 2));
+    await download('full', daysAfter(FIRST_START, 6));
+
+    await expect(lastPartialExport(db)).resolves.toStrictEqual({
+      kind: 'players',
+      at: daysAfter(FIRST_START, 4),
+    });
+  });
+
+  it('[TRV-52] gives the partial export recorded last among those of one instant', async () => {
+    await download('cases', FIRST_START);
+    await download('players', FIRST_START);
+
+    await expect(lastPartialExport(db)).resolves.toStrictEqual({
+      kind: 'players',
+      at: FIRST_START,
+    });
   });
 
   it('[TRV-54] [CL-TRV-22] opens the export reminder once the delay has passed since the first start, when no full export was downloaded, and only once', async () => {

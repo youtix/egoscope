@@ -8,6 +8,7 @@ import { alertsSentences } from './sentences/alerts';
 import { backtestsSentences } from './sentences/backtests';
 import { collectionSentences } from './sentences/collection';
 import { crossCuttingSentences } from './sentences/cross-cutting';
+import { crossCuttingStatusSentences } from './sentences/cross-cutting-status';
 import { detectionSentences } from './sentences/detection';
 import { importsSentences } from './sentences/imports';
 import { importsPreviewSentences } from './sentences/imports-preview';
@@ -30,82 +31,62 @@ import { trackingSentences } from './sentences/tracking';
 import { fill } from './template';
 
 const SENTENCES_FOLDER = path.join(import.meta.dirname, 'sentences');
-// The names of the module map, section 2.1: one file per spec file, 00 to 14, and further
-// files for 02, 06 and 12, whose sentences pass the cap of one file.
-const SPEC_FILES = [
-  'alerts.ts',
-  'backtests.ts',
-  'collection.ts',
-  'cross-cutting.ts',
-  'detection.ts',
-  'imports-preview.ts',
-  'imports.ts',
-  'interface-settings.ts',
-  'interface.ts',
-  'notifications.ts',
-  'overview.ts',
-  'players.ts',
-  'sensitive-data.ts',
-  'sensitivity.ts',
-  'statistics.ts',
-  'taxonomy-type-edit.ts',
-  'taxonomy-type-review-events.ts',
-  'taxonomy-type-sheet.ts',
-  'taxonomy-type-split.ts',
-  'taxonomy-type-validate.ts',
-  'taxonomy-types-merge.ts',
-  'taxonomy.ts',
-  'tracking.ts',
+/** A sentences file: its name, the area of `sentence` that it joins, and its sentences. */
+type SentenceFile = readonly [
+  file: string,
+  area: string,
+  sentences: Readonly<Record<string, string>>,
 ];
+
+// The one registry of the sentences files: a new file adds its import above and its line here,
+// from which the constants below are computed. The names are those of the module map, section
+// 2.1: one file per spec file, 00 to 14, and further files for 02, 06, 12 and 14, whose
+// sentences pass the cap of one file. The lines keep the order of the spec files, which the
+// recorded list of the sentences found inside a longer text follows.
+const FILES: readonly SentenceFile[] = [
+  ['overview.ts', 'overview', overviewSentences],
+  ['players.ts', 'players', playersSentences],
+  ['taxonomy.ts', 'taxonomy', taxonomySentences],
+  ['taxonomy-type-edit.ts', 'taxonomy', taxonomyTypeEditSentences],
+  ['taxonomy-types-merge.ts', 'taxonomy', taxonomyTypesMergeSentences],
+  ['taxonomy-type-sheet.ts', 'taxonomy', taxonomyTypeSheetSentences],
+  ['taxonomy-type-validate.ts', 'taxonomy', taxonomyTypeValidateSentences],
+  ['taxonomy-type-split.ts', 'taxonomy', taxonomyTypeSplitSentences],
+  ['taxonomy-type-review-events.ts', 'taxonomy', taxonomyTypeReviewEventsSentences],
+  ['collection.ts', 'collection', collectionSentences],
+  ['detection.ts', 'detection', detectionSentences],
+  ['backtests.ts', 'backtests', backtestsSentences],
+  ['imports.ts', 'imports', importsSentences],
+  ['imports-preview.ts', 'imports', importsPreviewSentences],
+  ['statistics.ts', 'statistics', statisticsSentences],
+  ['sensitivity.ts', 'sensitivity', sensitivitySentences],
+  ['alerts.ts', 'alerts', alertsSentences],
+  ['tracking.ts', 'tracking', trackingSentences],
+  ['notifications.ts', 'notifications', notificationsSentences],
+  ['interface.ts', 'interface', interfaceSentences],
+  ['interface-settings.ts', 'interface', interfaceSettingsSentences],
+  ['sensitive-data.ts', 'sensitiveData', sensitiveDataSentences],
+  ['cross-cutting.ts', 'crossCutting', crossCuttingSentences],
+  ['cross-cutting-status.ts', 'crossCutting', crossCuttingStatusSentences],
+];
+// The names of the files, in the order in which the test lists the folder.
+const SPEC_FILES = FILES.map(([file]) => file).toSorted((left, right) =>
+  left.localeCompare(right, 'en'),
+);
 // The slot that ends every file, above which an area adds its own groups.
 const AREA_SLOT =
   '\n  // An area adds its groups above this line, one commented group per screen or task.\n} as const;\n';
-// Every fixed sentence, by the name of its file in the keys of `sentence`, in the order of
-// the spec files.
-const SENTENCE_FILES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  overview: overviewSentences,
-  players: playersSentences,
-  taxonomy: {
-    ...taxonomySentences,
-    ...taxonomyTypeEditSentences,
-    ...taxonomyTypesMergeSentences,
-    ...taxonomyTypeSheetSentences,
-    ...taxonomyTypeValidateSentences,
-    ...taxonomyTypeSplitSentences,
-    ...taxonomyTypeReviewEventsSentences,
-  },
-  collection: collectionSentences,
-  detection: detectionSentences,
-  backtests: backtestsSentences,
-  imports: { ...importsSentences, ...importsPreviewSentences },
-  statistics: statisticsSentences,
-  sensitivity: sensitivitySentences,
-  alerts: alertsSentences,
-  tracking: trackingSentences,
-  notifications: notificationsSentences,
-  interface: { ...interfaceSentences, ...interfaceSettingsSentences },
-  sensitiveData: sensitiveDataSentences,
-  crossCutting: crossCuttingSentences,
-};
-// The files of each area that more than one file holds, spread into one table of names by
-// `sentence`, so that a name in two of them would replace one sentence with another.
-const AREA_FILES: Readonly<Record<string, readonly Readonly<Record<string, string>>[]>> = {
-  taxonomy: [
-    taxonomySentences,
-    taxonomyTypeEditSentences,
-    taxonomyTypesMergeSentences,
-    taxonomyTypeSheetSentences,
-    taxonomyTypeValidateSentences,
-    taxonomyTypeSplitSentences,
-    taxonomyTypeReviewEventsSentences,
-  ],
-  imports: [importsSentences, importsPreviewSentences],
-  interface: [interfaceSentences, interfaceSettingsSentences],
-};
+// The files of each area, which `sentence` spreads into one table of names, so that a name in
+// two of them would replace one sentence with another.
+const AREA_FILES: Readonly<Record<string, readonly SentenceFile[2][]>> = Object.fromEntries(
+  FILES.map(([, area]) => [
+    area,
+    FILES.flatMap(([, other, sentences]) => (other === area ? [sentences] : [])),
+  ]),
+);
 // Every fixed sentence, by its key: `sensitivity.possible`.
-const TEMPLATES: readonly (readonly [string, string])[] = Object.entries(SENTENCE_FILES).flatMap(
-  ([file, sentences]) =>
-    Object.entries(sentences).map(([name, text]) => [`${file}.${name}`, text] as const),
+const TEMPLATES: readonly (readonly [string, string])[] = FILES.flatMap(([, area, sentences]) =>
+  Object.entries(sentences).map(([name, text]) => [`${area}.${name}`, text] as const),
 );
 // The name that opens a placeholder, well formed or not: `k` of `{k|case}` too.
 const PLACEHOLDER_NAME = /\{(?<name>[A-Za-z]+)/gu;

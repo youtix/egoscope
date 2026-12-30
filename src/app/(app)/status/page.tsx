@@ -4,6 +4,8 @@ import { formatZoneStatement } from '@/lib/time';
 import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { BackupsSection } from './backups-section';
+import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
 import { PendingSection } from './pending-section';
 import { statusContext } from './queries';
@@ -49,9 +51,9 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <StorageSection />
 
-      {/* --- Slot: backups, which SX-status-backups adds --- */}
+      <BackupsSection />
 
-      {/* --- Slot: exports, which SX-status-backups adds --- */}
+      <ExportsSection />
 
       {/* --- Slot: restore, which SX-status-backups adds --- */}
 

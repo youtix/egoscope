@@ -15,6 +15,9 @@ describe('the value labels of the journal', () => {
       'TaskRunResult',
       'ParameterOrigin',
       'BackupDay',
+      'BackupKind',
+      'BackupFailureCause',
+      'ExportKind',
       'TaskKey',
       'IncidentKind',
     ]);
@@ -76,6 +79,28 @@ describe('the value labels of the journal', () => {
       'Sunday',
       'every day',
     ]);
+  });
+
+  it('[TRV-50] labels each kind of a backup and each cause of its failure as glossary section 4.1 does', () => {
+    expect(
+      JOURNAL_VALUE_LABELS.BackupKind.map(([kind]) => valueLabel('BackupKind', kind)),
+    ).toStrictEqual(['Scheduled', 'On demand', 'Before an update']);
+    expect(
+      VALUE_LABELS.BackupFailureCause.map(([cause, label]) => `${cause}: ${label}`),
+    ).toStrictEqual([
+      'missing_key: Backup key missing',
+      'missing_token: Storage token missing or refused',
+      'storage_unreachable: Storage unreachable',
+      'storage_not_private: Storage not private',
+      'upload_failed: Upload failed',
+      'verification_failed: Verification failed',
+    ]);
+  });
+
+  it('[TRV-52] labels each kind of an export as glossary section 4.1 does', () => {
+    expect(
+      JOURNAL_VALUE_LABELS.ExportKind.map(([kind]) => valueLabel('ExportKind', kind)),
+    ).toStrictEqual(['Full export', 'Players', 'Events', 'Cases', 'Profiles']);
   });
 
   it('[TRV-26] names every scheduled task as glossary section 9.1 does', () => {
