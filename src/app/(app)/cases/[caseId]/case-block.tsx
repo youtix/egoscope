@@ -22,6 +22,7 @@ import type { CoOccurringTypes } from './case-block-criteria';
 import type { Fact } from './case-block-facts';
 import type { Database } from '@/lib/db';
 import type { CaseDetail, MeasuredGame } from '@/lib/sensitivity';
+import type { TypeRef } from '@/lib/taxonomy';
 import type { ReactElement, ReactNode } from 'react';
 
 // A case number as an address writes it, and the largest that an integer identifier
@@ -52,16 +53,16 @@ async function caseOf(db: Database, segment: string): Promise<CaseDetail | null>
   return CASE_NUMBER.test(segment) && id <= LARGEST_IDENTIFIER ? getCase(db, id) : null;
 }
 
-/** The sheet names of the types `ids`, a type that no longer resolves left out (SEN-06). */
-async function typeNamesOf(db: Database, ids: readonly string[]): Promise<readonly string[]> {
+/** The types `ids`, each with its sheet name, a type that no longer resolves left out (SEN-06). */
+async function typeNamesOf(db: Database, ids: readonly string[]): Promise<readonly TypeRef[]> {
   const types = await Promise.all(ids.map(async (id) => getType(db, id)));
-  return types.filter((type) => type !== null).map((type) => type.sheet.name);
+  return types.filter((type) => type !== null).map(({ id, sheet }) => ({ id, name: sheet.name }));
 }
 
 /**
- * The names of the other types whose cases share the case's game (SEN-06, CL-SEN-06): as
- * its co-occurring criterion recorded them when it was met, and as the cases stand now,
- * whatever the parameter that makes a co-occurring case doubtful.
+ * The other types whose cases share the case's game, each by its identifier and its name
+ * (SEN-06, CL-SEN-06): as its co-occurring criterion recorded them when it was met, and
+ * as the cases stand now, whatever the parameter that makes a co-occurring case doubtful.
  */
 async function coOccurringTypesOf(db: Database, detail: CaseDetail): Promise<CoOccurringTypes> {
   const criterion = detail.criteria.find(({ criterion: name }) => name === 'co_occurring');

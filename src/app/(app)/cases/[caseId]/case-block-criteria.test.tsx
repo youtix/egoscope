@@ -6,6 +6,7 @@ import { definition } from '@/lib/wording';
 import { CaseCriteria, CaseFlags } from './case-block-criteria';
 
 import type { CaseCriterion, CaseDetail } from '@/lib/sensitivity';
+import type { TypeRef } from '@/lib/taxonomy';
 
 // A measured case that met no criterion, every criterion evaluable, with no flag.
 const MEASURED: CaseDetail = {
@@ -72,6 +73,19 @@ const CO_OCCURRING: CaseCriterion = {
   condition: null,
   triggeringValues: { coOccurringTypeIds: ['birthday'] },
 };
+// Two other types whose cases share the game of a case, and their sheets.
+const BIRTHDAY_TYPE: TypeRef = { id: 'birthday', name: "Player's birthday" };
+const RIFT_TYPE: TypeRef = { id: 'locker-room-rift', name: 'Locker room rift' };
+const BOTH_SHEETS = [
+  ["Player's birthday", '/types/birthday'],
+  ['Locker room rift', '/types/locker-room-rift'],
+];
+
+/** The links of `view` in their order, each as its name and its address. */
+const linksOf = (view: HTMLElement) =>
+  within(view)
+    .queryAllByRole('link')
+    .map((link) => [link.textContent, link.getAttribute('href')]);
 
 /**
  * The facts of `view` in their order, each as its label, the glossary term's own when it
@@ -91,7 +105,7 @@ function factsOf(view: HTMLElement): readonly (readonly [string, string])[] {
 }
 
 /** The criteria of `detail`, rendered as the block renders them, with `types` for the co-occurring one. */
-const criteriaOf = (detail: CaseDetail, types: readonly string[] = []) =>
+const criteriaOf = (detail: CaseDetail, types: readonly TypeRef[] = []) =>
   render(<CaseCriteria detail={detail} coOccurringTypes={types} />).container;
 
 describe('the criteria and flags of a case', () => {
@@ -116,7 +130,7 @@ describe('the criteria and flags of a case', () => {
   });
 
   it('[IHM-15] [SEN-06] names the co-occurring criterion by the glossary term that opens its definition', () => {
-    const view = criteriaOf({ ...MEASURED, criteria: [CO_OCCURRING] }, ["Player's birthday"]);
+    const view = criteriaOf({ ...MEASURED, criteria: [CO_OCCURRING] }, [BIRTHDAY_TYPE]);
 
     expect(factsOf(view)).toStrictEqual([
       ['Co-occurring', "Same game as a case of Player's birthday"],
@@ -125,6 +139,43 @@ describe('the criteria and flags of a case', () => {
       'popovertarget',
       within(view).getByText(definition('coOccurringCase').text).id,
     );
+  });
+
+  it('[IHM-17] [SEN-06] leads from each type that the co-occurring criterion recorded to its sheet', () => {
+    const view = criteriaOf({ ...MEASURED, criteria: [CO_OCCURRING] }, [BIRTHDAY_TYPE, RIFT_TYPE]);
+
+    expect(linksOf(view)).toStrictEqual(BOTH_SHEETS);
+    expect(factsOf(view)).toStrictEqual([
+      [
+        'Co-occurring',
+        "Same game as a case of Player's birthdaySame game as a case of Locker room rift",
+      ],
+    ]);
+  });
+
+  it('[IHM-17] [SEN-06] leads from each type whose case shares the game now to its sheet', () => {
+    const view = render(
+      <CaseFlags detail={MEASURED} coOccurringTypes={[BIRTHDAY_TYPE, RIFT_TYPE]} />,
+    ).container;
+
+    expect(linksOf(view)).toStrictEqual(BOTH_SHEETS);
+    expect(
+      within(view)
+        .getAllByRole('link')
+        .map((link) => link.parentElement?.textContent),
+    ).toStrictEqual([
+      "Same game as a case of Player's birthday",
+      'Same game as a case of Locker room rift',
+    ]);
+  });
+
+  it('[IHM-17] [SEN-06] links the name of the type alone, also when the sentence holds the same word', () => {
+    const view = render(
+      <CaseFlags detail={MEASURED} coOccurringTypes={[{ id: 'case', name: 'case' }]} />,
+    ).container;
+
+    expect(linksOf(view)).toStrictEqual([['case', '/types/case']]);
+    expect(within(view).getByText('Same game as a case of')).toBeVisible();
   });
 
   it('[SEN-16] [CL-SEN-11] shows no list for a case without flags or mentions, only the statement on ejections', () => {
