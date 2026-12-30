@@ -7,6 +7,7 @@ import { close, open } from '@/lib/incidents';
 import { getParam, getParams } from '@/lib/params';
 import { now, parseTimestamp, toEpochMs } from '@/lib/time';
 
+import { isFirstPass } from './prune-first-pass';
 import { callStorage, confirmGone } from './storage-calls';
 
 import type { BackupKind } from './archive';
@@ -330,11 +331,16 @@ async function deleteBeyond(
  * register as stored, the register in doubt, and opens "backup failed" with the cause
  * `verification_failed`; a rotation that leaves no doubt closes it (CL-DSN-07). It first
  * deletes what failed attempts left behind and their own removal missed, none of it counted.
+ * A listing that finds no container while the register holds no stored backup is no failure:
+ * nothing is stored or expected, so the rotation writes nothing (TRV-45, CL-TRV-04).
  */
 export async function pruneBackups(db: Database, request: RotationRequest): Promise<Rotation> {
   const kept = await getParam(db, 'backups.kept');
   const listing = await callStorage(db, request, async () => request.storage.list(request.context));
   if (!listing.ok) {
+    if (await isFirstPass(db, listing.error, STORED)) {
+      return { aligned: 0, deleted: 0, inDoubt: false };
+    }
     await db.transaction(async (tx) => {
       await markBeyond(tx, kept);
       await open(tx, VERIFICATION_FAILED, request.passId);
