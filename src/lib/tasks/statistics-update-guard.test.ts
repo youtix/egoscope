@@ -1,7 +1,15 @@
 import { and, asc, eq, gte } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { createTestDatabase, games, getDb, getDirectDb, taskRuns } from '@/lib/db';
+import {
+  createTestDatabase,
+  games,
+  getDb,
+  getDirectDb,
+  incidents,
+  outboxFacts,
+  taskRuns,
+} from '@/lib/db';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
@@ -484,6 +492,37 @@ describe('the runs of the statistics update', { timeout: DATABASE_TEST_TIMEOUT_M
       },
     ]);
     expect(files).toHaveBeenCalled();
+  });
+
+  it('[TRV-29] [CA-TRV-08] [CL-TRV-23] opens "Stats source unavailable" on the second late day with one fact, and the run by hand of the same day, late too, leaves both as they are', async () => {
+    const { execute, requestRun, updateAlone } = await load();
+    // The last refresh comes before the threshold of the 5th; the 6th has no game.
+    const lastRefresh = nov(6, 3);
+    serve(lastRefresh);
+    const state = async () => ({
+      incidents: await db.select().from(incidents),
+      facts: await db.select().from(outboxFacts),
+    });
+    for (const instant of [nov(6, 19), nov(7, 14), DUE]) {
+      at = instant;
+      await execute(db, updateAlone);
+    }
+    expect(await state()).toStrictEqual({ incidents: [], facts: [] });
+    at = nov(8, 19);
+    await execute(db, updateAlone);
+    const opened = await state();
+
+    await requestRun(db, updateAlone, 'statistics-update');
+    await afterResponse();
+
+    expect(await state()).toStrictEqual(opened);
+    expect(opened).toMatchObject({
+      incidents: [{ causeKey: 'source_late', status: 'open', openedAt: new Date(lastRefresh) }],
+      facts: [{ kind: 'incident_opened', incidentId: opened.incidents[0]?.id }],
+    });
+    const runs = await runsRead();
+    const results = runs.map(({ trigger, result }) => `${trigger} ${String(result)}`);
+    expect(results).toStrictEqual(['scheduled source_late', 'on_demand source_late']);
   });
 
   it('[TRV-30] [CL-TRV-23] resumes a run cut after its first chunk from its cursor, in a new row with its day, its last refresh and its result, the publication read once in all although it holds no refresh', async () => {
