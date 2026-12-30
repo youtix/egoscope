@@ -149,14 +149,16 @@ const ACCEPTED_TEXTS: readonly string[] = [
   ...Object.values(GLOSSARY).map((entry) => entry.text),
 ].map((text) => oneSpaced(text));
 
-// The look-alikes of section 8.3 that hold a banned word, and the terms of file 10
-// with the labels derived from them, the only places of "forecast" (section 8.1).
+// The look-alikes of section 8.3 that hold a banned word, the name of the Microsoft
+// browser among them (written in full, "edge" alone stays banned), and the terms of
+// file 10 with the labels derived from them, the only places of "forecast" (section 8.1).
 // The bare label "Forecast" of « pronostic » (section 3.11), which no match can tell
 // from a forecast about the next game, is left to reviewers.
 const ACCEPTED_PHRASES: readonly RegExp[] = [
   'tip-off',
   'tip-offs',
   'lock screen',
+  'Microsoft Edge',
   'game stakes',
   'unusual stakes',
   'high-stakes game',
