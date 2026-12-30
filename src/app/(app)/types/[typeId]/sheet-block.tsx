@@ -18,6 +18,7 @@ import { reactivateTypeAction } from './reactivation-actions';
 import { ReactivateDecision } from './reactivation-form';
 import { rejectType, reopenType } from './sheet-block-actions';
 import { IllustrationSources, SheetFacts } from './sheet-facts';
+import { acceptAllSheetSupplements } from './supplement-accept-all-actions';
 import { acceptSheetSupplement } from './supplement-actions';
 import { SupplementsSection } from './supplements-section';
 import { withdrawTypeAction } from './withdrawal-actions';
@@ -207,7 +208,12 @@ export async function SheetBlock({ typeId }: Readonly<{ typeId: string }>): Prom
       )}
       <Decisions type={type} />
       {proposals !== null && (
-        <SupplementsSection typeId={type.id} proposals={proposals} action={acceptSheetSupplement} />
+        <SupplementsSection
+          typeId={type.id}
+          proposals={proposals}
+          action={acceptSheetSupplement}
+          acceptAllAction={acceptAllSheetSupplements}
+        />
       )}
     </>
   );

@@ -9,6 +9,14 @@ import { ModificationForm } from './modification-form';
 
 import type { EditAction } from './proposal-form';
 import type { EditState } from './schema';
+import type { AllAcceptanceAnswer } from './supplement-accept-all-actions';
+
+const { acceptAll } = vi.hoisted(() => ({
+  acceptAll: vi.fn<(typeId: unknown) => Promise<AllAcceptanceAnswer>>(),
+}));
+vi.mock(import('./supplement-accept-all-actions'), () => ({
+  acceptAllProposedSupplements: acceptAll,
+}));
 
 // The WCAG 2.2 A and AA rules, as the end-to-end watch runs them (CL-IHM-08).
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
@@ -18,6 +26,32 @@ const WIDER = 'A player leaves a practice, open to the press or not, before its 
 const REASON = 'The walkouts of a practice open to the press count too.';
 const SUBSTANTIVE_HINT =
   'Preset as substantive: the definition, a criterion, the dating rule or the coverage threshold changed.';
+
+/** The answer of a save that broadened the type, with two supplements to create. */
+const BROADENED: EditState = {
+  version: 2,
+  result: {
+    kind: 'substantive_change',
+    typeId: 'practice-walkout',
+    versionNumber: 2,
+    effects: {
+      kind: 'research',
+      broadening: {
+        supplementsProposed: 2,
+        lines: [
+          {
+            playerId: 'a',
+            player: 'Abel Quinto',
+            offer: { action: 'create' },
+            warning: 'incomplete_profile',
+          },
+          { playerId: 'b', player: 'Dario Penn', offer: { action: 'create' }, warning: null },
+        ],
+      },
+      narrowing: null,
+    },
+  },
+};
 
 /** An action that answers each submit with the next of `answers`, and the fields it received. */
 function actionOf(answers: readonly EditState[]) {
@@ -139,47 +173,48 @@ describe('ModificationForm', () => {
     await noViolations(container);
   });
 
-  it('[TAX-24] [BKT-05] shows the acceptance of a supplement in a form of its own, outside the form of the sheet', async () => {
+  it('[TAX-24] [BKT-05] shows each acceptance, that of one supplement and that of all, in a form of its own, outside the form of the sheet', async () => {
     const user = userEvent.setup();
-    const { action } = actionOf([
-      { version: 1, preset: 'substantive' },
-      {
-        version: 2,
-        result: {
-          kind: 'substantive_change',
-          typeId: 'practice-walkout',
-          versionNumber: 2,
-          effects: {
-            kind: 'research',
-            broadening: {
-              supplementsProposed: 1,
-              lines: [
-                {
-                  playerId: 'a',
-                  player: 'Abel Quinto',
-                  offer: { action: 'create' },
-                  warning: 'incomplete_profile',
-                },
-              ],
-            },
-            narrowing: null,
-          },
-        },
-      },
-    ]);
+    const { action } = actionOf([{ version: 1, preset: 'substantive' }, BROADENED]);
     const { container } = renderForm(action);
 
     await widenAndQualify(user);
     await user.click(await screen.findByRole('button', { name: SAVE }));
 
-    const accept = await screen.findByRole<HTMLButtonElement>('button', {
+    const [one, other] = await screen.findAllByRole<HTMLButtonElement>('button', {
       name: 'Accept the supplement',
     });
-    const sheet = screen.getByRole<HTMLButtonElement>('button', { name: QUALIFY }).form;
-    expect(accept.form).toBeInstanceOf(HTMLFormElement);
-    expect(accept.form).not.toBe(sheet);
-    expect(sheet).not.toContainElement(accept);
-    expect(accept.form).not.toContainElement(sheet);
+    const forAll = screen.getByRole<HTMLButtonElement>('button', {
+      name: 'Accept all the supplements',
+    });
+    const sheet = screen.getByRole<HTMLButtonElement>('button', { name: QUALIFY });
+    const forms = [one, other, forAll, sheet].flatMap((button) => button?.form ?? []);
+    expect(new Set(forms).size).toBe(4);
+    expect(
+      forms.filter((form) => forms.some((outer) => outer !== form && outer.contains(form))),
+    ).toStrictEqual([]);
+    await noViolations(container);
+  });
+
+  it('[TAX-24] [BKT-05] keeps the result of the save once all its supplements are accepted', async () => {
+    const user = userEvent.setup();
+    const { action } = actionOf([BROADENED]);
+    acceptAll.mockResolvedValue({
+      status: 'answered',
+      served: ['a', 'b'].map((playerId) => ({
+        playerId,
+        action: 'created',
+        request: { href: '/backtests/12', reference: 'REQ-2026-0012' },
+      })),
+      playersLeft: [],
+    });
+    const { container } = renderForm(action);
+    await user.click(screen.getByRole('button', { name: QUALIFY }));
+
+    await user.click(await screen.findByRole('button', { name: 'Accept all the supplements' }));
+
+    expect(await screen.findAllByRole('link', { name: 'REQ-2026-0012' })).toHaveLength(2);
+    expect(screen.getByText('Substantive change saved as version 2.')).toBeVisible();
     await noViolations(container);
   });
 

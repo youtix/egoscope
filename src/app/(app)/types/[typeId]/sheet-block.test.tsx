@@ -31,6 +31,7 @@ const harness = vi.hoisted(() => ({
   // Which decision was sent, with what the block and its form gave it.
   sent: [] as (readonly [decision: string, target: DecisionTarget, fields: Sent])[],
   accept: vi.fn(),
+  acceptAll: vi.fn(),
 }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -56,6 +57,9 @@ vi.mock(import('./reactivation-actions'), () => ({
 }));
 vi.mock(import('./withdrawal-actions'), () => ({ withdrawTypeAction: actionOf('withdraw') }));
 vi.mock(import('./supplement-actions'), () => ({ acceptSheetSupplement: harness.accept }));
+vi.mock(import('./supplement-accept-all-actions'), () => ({
+  acceptAllSheetSupplements: harness.acceptAll,
+}));
 // The real read of the proposals, watched, so that a test sees which sheets read them.
 vi.mock(import('@/lib/backtests'), async (importOriginal) => {
   const original = await importOriginal();
