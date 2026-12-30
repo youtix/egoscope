@@ -59,7 +59,7 @@ export function Checkbox({ name, label, term, hint, defaultChecked }: CheckboxPr
         aria-describedby={describedBy(hint !== undefined && hintId, error !== undefined && errorId)}
         className="size-6 shrink-0 cursor-pointer accent-accent"
       />
-      <span className="leading-snug">{label}</span>
+      <span className="min-w-0 leading-snug">{label}</span>
     </label>
   );
   return (

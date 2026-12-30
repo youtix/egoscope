@@ -146,6 +146,24 @@ for (const colorScheme of THEMES) {
       expect(await overflows(page)).toStrictEqual({ page: false, elements: [] });
     });
 
+    test('[IHM-60] [CL-IHM-08] keeps a long word inside the box of every component, an error included, at twice the text size', async ({
+      page,
+      accessibility,
+    }) => {
+      const words = page.getByRole('region', { name: 'Long words' });
+      const check = words.getByRole('button', { name: 'Check the long word' });
+      // A button in a box as narrow as its content still counts its whole word: it has one line.
+      const unbroken = await words.getByRole('button', { name: 'Unbroken' }).boundingBox();
+      const oneLine = await check.boundingBox();
+      expect(unbroken?.height).toBe(oneLine?.height);
+      await check.click();
+      await expect(words.getByRole('checkbox')).toHaveAttribute('aria-invalid', 'true');
+
+      await page.addStyleTag({ content: LARGE_TEXT });
+      await accessibility.check();
+      expect(await overflows(page)).toStrictEqual({ page: false, elements: [] });
+    });
+
     test('[IHM-63] works in landscape as in portrait, with no sideways scroll', async ({
       page,
     }) => {

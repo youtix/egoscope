@@ -29,7 +29,7 @@ export function Switch({ name, label, hint, defaultChecked }: SwitchProps): Reac
         htmlFor={id}
         className="flex min-h-touch cursor-pointer items-center justify-between gap-4"
       >
-        <span className="leading-snug">{label}</span>
+        <span className="min-w-0 leading-snug">{label}</span>
         <span className="relative inline-flex h-8 w-14 shrink-0">
           <input
             id={id}

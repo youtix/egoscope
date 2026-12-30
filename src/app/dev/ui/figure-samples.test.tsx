@@ -94,7 +94,7 @@ describe('FigureSamples', () => {
     const term = screen.getByRole('button', { name: 'Detected events' });
     const plain = screen
       .getAllByText('Detected events', { exact: true })
-      .filter((element) => element !== term);
+      .filter((element) => !term.contains(element));
 
     expect(term).toHaveAttribute(
       'popovertarget',

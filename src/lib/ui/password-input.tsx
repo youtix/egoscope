@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import { buttonClasses } from './button-styles';
+import { BUTTON_LABEL_CLASSES, buttonClasses } from './button-styles';
 import { CONTROL_CLASSES } from './control-styles';
 import { useFieldControl } from './form-context';
 
@@ -45,7 +45,7 @@ export function PasswordInput({ autoComplete, revealLabel }: PasswordInputProps)
         className={buttonClasses('secondary')}
         onClick={() => setRevealed((shown) => !shown)}
       >
-        {revealLabel}
+        <span className={BUTTON_LABEL_CLASSES}>{revealLabel}</span>
       </button>
     </div>
   );

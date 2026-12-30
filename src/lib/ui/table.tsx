@@ -81,8 +81,8 @@ export function Table({ caption, columns, rows }: TableProps): ReactNode {
               <dl className="mt-2 flex flex-col gap-1">
                 {others.map((column) => (
                   <div key={column.key} className="flex flex-wrap justify-between gap-x-4">
-                    <dt className="text-ink-muted">{column.header}</dt>
-                    <dd className={cx(column.numeric === true && 'tabular-nums')}>
+                    <dt className="min-w-0 text-ink-muted">{column.header}</dt>
+                    <dd className={cx('min-w-0', column.numeric === true && 'tabular-nums')}>
                       {row.cells[column.key]}
                     </dd>
                   </div>
