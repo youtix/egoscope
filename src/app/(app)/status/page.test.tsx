@@ -9,6 +9,7 @@ import { toEpochMs } from '@/lib/time';
 
 import { IncidentsSection } from './incidents-section';
 import AppStatusPage from './page';
+import { PendingSection } from './pending-section';
 import { QuotasSection } from './quotas-section';
 import { ServicesSection } from './services-section';
 import { StorageSection } from './storage-section';
@@ -39,6 +40,7 @@ vi.mock(import('./services-section'), () => ({ ServicesSection: vi.fn<typeof Ser
 vi.mock(import('./incidents-section'), () => ({
   IncidentsSection: vi.fn<typeof IncidentsSection>(),
 }));
+vi.mock(import('./pending-section'), () => ({ PendingSection: vi.fn<typeof PendingSection>() }));
 vi.mock(import('./quotas-section'), () => ({ QuotasSection: vi.fn<typeof QuotasSection>() }));
 vi.mock(import('./storage-section'), () => ({ StorageSection: vi.fn<typeof StorageSection>() }));
 
@@ -48,6 +50,7 @@ const SECTIONS = [
   TriggerSection,
   ServicesSection,
   IncidentsSection,
+  PendingSection,
   QuotasSection,
   StorageSection,
 ];

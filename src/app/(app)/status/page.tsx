@@ -5,6 +5,7 @@ import { PageHeader } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
 import { IncidentsSection } from './incidents-section';
+import { PendingSection } from './pending-section';
 import { statusContext } from './queries';
 import { QuotasSection } from './quotas-section';
 import { ServicesSection } from './services-section';
@@ -33,7 +34,7 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <IncidentsSection />
 
-      {/* --- Slot: pending work, which SX-status-sections adds --- */}
+      <PendingSection />
 
       {/* --- Slot: run a task, which SX-status-run-task adds --- */}
 
