@@ -65,13 +65,20 @@ describe('verdictHistoryProps', () => {
       empty: {
         title: 'No change recorded yet',
         reason:
-          'Neither the verdict nor the profile confidence has changed since the first calculation.',
+          'Neither the verdict nor the profile confidence has changed since the first calculation. A later calculation that changes one of them adds a line here.',
       },
     });
   });
 
-  it('[SEN-37] [IHM-56] gives no entry, and why, before any change', () => {
-    expect(verdictHistoryProps([], PARIS, firstLabels()).entries).toStrictEqual([]);
+  it('[SEN-37] [IHM-56] gives no entry, and says why and what fills the history, before any change', () => {
+    const { entries, empty } = verdictHistoryProps([], PARIS, firstLabels());
+
+    expect(entries).toStrictEqual([]);
+    expect(empty).toStrictEqual({
+      title: 'No change recorded yet',
+      reason:
+        'Neither the verdict nor the profile confidence has changed since the first calculation. A later calculation that changes one of them adds a line here.',
+    });
   });
 
   it("[IHM-15] [CL-IHM-26] writes plain from the first change a term that another part of its block labeled first, by the block's one tracker", () => {

@@ -212,7 +212,7 @@ export const sensitivitySentences = {
   noCaseOfOriginReason: 'No case has the origin you chose. Clear the filters to see every case.',
   verdictHistory: 'Verdict history',
   noVerdictChange:
-    'Neither the verdict nor the profile confidence has changed since the first calculation.',
+    'Neither the verdict nor the profile confidence has changed since the first calculation. A later calculation that changes one of them adds a line here.',
 
   // The general trend screen (SEN-28, SEN-46, CL-SEN-30), beside the facts of a profile and
   // the reminder of every trend: the label of the valid cases of the player who brings the
