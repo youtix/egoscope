@@ -7,6 +7,9 @@
  * article around it, however far, holds a link to the screen of an object: in a list of
  * requests, the name of the player opens the request, whose page opens the player. A row of
  * facts, a card and a section are no item, since they group what belongs to several objects.
+ *
+ * What the screen does not show, such as the content of a closed disclosure, is neither judged
+ * nor counted: a test that wants it judged opens it first.
  */
 import { expect } from '@playwright/test';
 import { z } from 'zod';
@@ -28,9 +31,15 @@ type LeftOut = Readonly<{ address: string; selector: string; text: string }>;
 /** What the page is asked: each pattern is the source of a regular expression. */
 type Question = Readonly<{
   names: readonly Readonly<{ name: string; pattern: string }>[];
+  edge: string;
   objectAddress: string;
   leftOut: readonly LeftOut[];
 }>;
+
+// What stands for the edge of an element in the text that the patterns read: a character of the
+// private use area, which no screen writes. A name may end there ("Orson Tillbury<span>Paused"),
+// and may go across it ("Orson <b>Tillbury</b>").
+const EDGE = '\u{E000}';
 
 const ANYTHING = '';
 const LEFT_OUT: readonly LeftOut[] = [
@@ -78,7 +87,7 @@ function objectAddressPattern(): string {
 }
 
 /** Runs in the page: judges each mention of the names asked in what its `<main>` shows. */
-function judge({ names, objectAddress, leftOut }: Question): Mentions {
+function judge({ names, edge, objectAddress, leftOut }: Question): Mentions {
   const { document, location } = globalThis;
   const here = `${location.pathname}${location.search}`;
   const anObject = new RegExp(objectAddress, 'u');
@@ -91,11 +100,18 @@ function judge({ names, objectAddress, leftOut }: Question): Mentions {
       const place = element.closest(selector);
       return place !== null && new RegExp(text, 'u').test(place.textContent.trim());
     });
+  // The text of a node with the edges of its elements, and without the comments that React leaves.
+  const textOf = (node: Node): string => {
+    if (node instanceof Element) {
+      return `${edge}${[...node.childNodes].map((child) => textOf(child)).join('')}${edge}`;
+    }
+    return node instanceof Text ? node.data : '';
+  };
   // The text of an element without that of a child that holds the name: the child is judged.
   const isNaming = (element: Element, name: RegExp) =>
     name.test(
       [...element.childNodes]
-        .map((node) => ({ node, text: node.textContent ?? '' }))
+        .map((node) => ({ node, text: textOf(node) }))
         .map(({ node, text }) => (node instanceof Element && name.test(text) ? '\n' : text))
         .join(''),
     );
@@ -125,14 +141,18 @@ function judge({ names, objectAddress, leftOut }: Question): Mentions {
   };
 }
 
+/** The pattern of the whole name `name`, elements inside it or not: "Media storm" is no part of "Media storms". */
+function namePattern(name: string): string {
+  const edges = `${EDGE}*`;
+  const characters = [...name.matchAll(/./gsu)].map(([character]) => escaped(character));
+  return String.raw`(?<![\p{L}\p{N}])${characters.join(edges)}(?![\p{L}\p{N}])`;
+}
+
 /** The mentions of `objects` in what the screen of `page` shows, and those that lead nowhere (IHM-17). */
 export async function mentionsOf(page: Page, objects: readonly CitedObject[]): Promise<Mentions> {
   return page.evaluate(judge, {
-    // A whole name: "Media storm" is no part of "Media storms".
-    names: objects.map(({ name }) => ({
-      name,
-      pattern: String.raw`(?<![\p{L}\p{N}])${escaped(name)}(?![\p{L}\p{N}])`,
-    })),
+    names: objects.map(({ name }) => ({ name, pattern: namePattern(name) })),
+    edge: EDGE,
     objectAddress: objectAddressPattern(),
     leftOut: LEFT_OUT,
   });
@@ -159,11 +179,14 @@ export function objectsIn(answer: unknown): readonly CitedObject[] {
 }
 
 /**
- * Follows the link "Next page" of the list that `page` shows, waits for its address and gives
- * it; null on the last page, which has no such link.
+ * Follows the link "Next page" of the list of `page`, waits for its address and gives it; null
+ * on the last page, which has no such link. It waits for the list first, which comes after the
+ * rest of the screen and with its links: before it, no link would pass for the last page.
  */
 export async function turnPage(page: Page): Promise<string | null> {
-  const next = page.getByRole('main').getByRole('link', { name: 'Next page' });
+  const main = page.getByRole('main');
+  await expect(main.getByRole('listitem').first()).toBeVisible();
+  const next = main.getByRole('link', { name: 'Next page' });
   if ((await next.count()) === 0) {
     return null;
   }

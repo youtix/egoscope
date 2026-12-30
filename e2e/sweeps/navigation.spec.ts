@@ -347,11 +347,15 @@ test.describe('an object opened, then left by going back', () => {
   }
 });
 
-// Small documents, each served at the address of Help, whose names the rule must tell apart.
+// Small documents, each served at the address of Help unless it says another, whose names the
+// rule must tell apart.
+const HELP = '/help';
 const SAMPLE_OBJECT: CitedObject = { kind: 'player', name: 'Orson Tillbury' };
 const REQUEST_LINK = '<a href="/backtests/31">Open the request</a>';
 
-const LEADING_NOWHERE: readonly Readonly<{ where: string; main: string; text: string }>[] = [
+type Sample = Readonly<{ where: string; main: string; address?: string }>;
+
+const LEADING_NOWHERE: readonly (Sample & Readonly<{ text: string }>)[] = [
   { where: 'a paragraph', main: '<p>About Orson Tillbury.</p>', text: 'About Orson Tillbury.' },
   {
     where: 'a paragraph whose link says something else',
@@ -388,9 +392,47 @@ const LEADING_NOWHERE: readonly Readonly<{ where: string; main: string; text: st
     main: '<ul><li>Orson Tillbury <a href="#top">Go to the top</a></li></ul>',
     text: 'Orson Tillbury Go to the top',
   },
+  {
+    where: 'a paragraph right before an element',
+    main: '<p>Orson Tillbury<span>Paused</span></p>',
+    text: 'Orson TillburyPaused',
+  },
+  {
+    where: 'a paragraph right after an element',
+    main: '<p><span>Player</span>Orson Tillbury</p>',
+    text: 'PlayerOrson Tillbury',
+  },
+  {
+    where: 'a paragraph that writes a part of it in an element',
+    main: '<p>Orson <b>Tillbury</b></p>',
+    text: 'Orson Tillbury',
+  },
+  {
+    where: 'a paragraph that React writes in two pieces',
+    main: '<p>Orson<!-- --> Tillbury</p>',
+    text: 'Orson Tillbury',
+  },
+  {
+    where: 'a paragraph beside the prompt of a request',
+    address: '/backtests/31',
+    main: '<p>Orson Tillbury</p><pre id="request-prompt">Search the news.</pre>',
+    text: 'Orson Tillbury',
+  },
+  {
+    where: 'a sentence of the journal that no entry shown alone holds',
+    address: '/journal',
+    main: '<p>You paused Orson Tillbury.</p><a href="/players/7">Open the item concerned</a>',
+    text: 'You paused Orson Tillbury.',
+  },
+  {
+    where: 'a paragraph of the profiles that is not their count',
+    address: '/profiles?player=7',
+    main: '<p>The profiles of "Orson Tillbury"</p>',
+    text: 'The profiles of "Orson Tillbury"',
+  },
 ];
 
-const LEADING_TO_A_SCREEN: readonly Readonly<{ where: string; main: string }>[] = [
+const LEADING_TO_A_SCREEN: readonly Sample[] = [
   { where: 'a link', main: '<p>About <a href="/players/7">Orson Tillbury</a>.</p>' },
   { where: 'an item with a link', main: `<ul><li>Orson Tillbury ${REQUEST_LINK}</li></ul>` },
   {
@@ -407,7 +449,7 @@ const LEADING_TO_A_SCREEN: readonly Readonly<{ where: string; main: string }>[] 
   },
 ];
 
-const LEFT_OUT: readonly Readonly<{ where: string; main: string }>[] = [
+const LEFT_OUT: readonly Sample[] = [
   { where: 'the title of the screen', main: '<h1>Orson Tillbury</h1>' },
   {
     where: 'a choice of a form',
@@ -419,23 +461,45 @@ const LEFT_OUT: readonly Readonly<{ where: string; main: string }>[] = [
   },
   { where: 'a longer name', main: '<p>The Orson Tillburys</p>' },
   { where: 'a text that the screen hides', main: '<p>Shown</p><p hidden>Orson Tillbury</p>' },
+  {
+    where: 'a closed disclosure',
+    main: '<details><summary>Earlier versions</summary><p>Orson Tillbury</p></details>',
+  },
+  {
+    where: 'the prompt of a request',
+    address: '/backtests/31',
+    main: '<pre id="request-prompt">Search the news on Orson Tillbury.</pre>',
+  },
+  {
+    where: 'the sentence of a journal entry shown alone',
+    address: '/journal?entry=4',
+    main: '<p>You paused Orson Tillbury.</p><a href="/players/7">Open the item concerned</a>',
+  },
+  {
+    where: 'the count of the profiles kept',
+    address: '/profiles?player=7',
+    main: '<p>1 "Orson Tillbury" profile of 12</p>',
+  },
 ];
 
-/** Shows, at the address of Help, a document whose `<main>` holds `main`. */
-async function show(page: Page, main: string): Promise<void> {
-  await page.route('/help', async (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: `<!doctype html><html lang="en"><head><title>Help</title></head><body><main>${main}</main></body></html>`,
-    }),
+/** Shows, at `address` whatever its query, a document whose `<main>` holds `main`. */
+async function show(page: Page, main: string, address = HELP): Promise<void> {
+  const [path] = address.split('?', 1);
+  await page.route(
+    ({ pathname }) => pathname === path,
+    async (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html><html lang="en"><head><title>Sample</title></head><body><main>${main}</main></body></html>`,
+      }),
   );
-  await page.goto('/help');
+  await page.goto(address);
 }
 
 test.describe('the rule on the names', () => {
-  for (const { where, main, text } of LEADING_NOWHERE) {
+  for (const { where, main, address, text } of LEADING_NOWHERE) {
     test(`[IHM-17] returns a name in ${where}`, async ({ page }) => {
-      await show(page, main);
+      await show(page, main, address);
 
       expect(await mentionsOf(page, [SAMPLE_OBJECT])).toStrictEqual({
         met: [SAMPLE_OBJECT.name],
@@ -444,9 +508,9 @@ test.describe('the rule on the names', () => {
     });
   }
 
-  for (const { where, main } of LEADING_TO_A_SCREEN) {
+  for (const { where, main, address } of LEADING_TO_A_SCREEN) {
     test(`[IHM-17] accepts a name in ${where}`, async ({ page }) => {
-      await show(page, main);
+      await show(page, main, address);
 
       expect(await mentionsOf(page, [SAMPLE_OBJECT])).toStrictEqual({
         met: [SAMPLE_OBJECT.name],
@@ -455,11 +519,33 @@ test.describe('the rule on the names', () => {
     });
   }
 
-  for (const { where, main } of LEFT_OUT) {
+  for (const { where, main, address } of LEFT_OUT) {
     test(`[IHM-17] leaves out ${where}`, async ({ page }) => {
-      await show(page, main);
+      await show(page, main, address);
 
       expect(await mentionsOf(page, [SAMPLE_OBJECT])).toStrictEqual({ met: [], leadNowhere: [] });
     });
   }
+});
+
+test.describe('the move to the next page', () => {
+  // The list comes after the rest of the screen, as a streamed one does.
+  const LATE_LIST = `<p>Loading</p><script>
+    setTimeout(() => {
+      document.querySelector('main').innerHTML =
+        '<ul><li>Orson Tillbury</li></ul><a href="${HELP}?page=2">Next page</a>';
+    }, 1000);
+  </script>`;
+
+  test('[IHM-18] follows the link of a list that arrives after its screen', async ({ page }) => {
+    await show(page, LATE_LIST);
+
+    expect(await turnPage(page)).toBe(new URL(`${HELP}?page=2`, page.url()).href);
+  });
+
+  test('[IHM-18] finds no next page on the last one', async ({ page }) => {
+    await show(page, '<ul><li>Orson Tillbury</li></ul><a href="/help">Previous page</a>');
+
+    expect(await turnPage(page)).toBeNull();
+  });
 });
