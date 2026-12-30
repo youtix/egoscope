@@ -24,6 +24,7 @@ export type InstallationCheckAnswer =
  * is down the check cannot be started from this screen.
  */
 export async function startInstallationCheck(): Promise<InstallationCheckAnswer> {
+  const check = await checkInstallation();
   const session = await requireSession(paths.status());
   if (!session.ok) {
     return 'redirect' in session.error
@@ -31,7 +32,6 @@ export async function startInstallationCheck(): Promise<InstallationCheckAnswer>
         redirect(session.error.redirect as Route)
       : { ok: false, message: sentence('crossCutting.statusCheckUnavailable') };
   }
-  const check = await checkInstallation();
   refresh();
   return { ok: true, check };
 }

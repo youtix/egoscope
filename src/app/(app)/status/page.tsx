@@ -47,9 +47,9 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <RefetchSection />
 
-      <InstallationCheckSection zone={zone} start={startInstallationCheck} />
-
       <QuotasSection />
+
+      <InstallationCheckSection zone={zone} start={startInstallationCheck} />
 
       <StorageSection />
 

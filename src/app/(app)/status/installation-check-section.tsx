@@ -97,9 +97,9 @@ export function InstallationCheckSection({
   zone,
   start,
 }: InstallationCheckSectionProps): ReactNode {
-  const [{ check, message }, dispatch] = useActionState(async (last: State): Promise<State> => {
+  const [{ check, message }, dispatch] = useActionState(async (): Promise<State> => {
     const answer = await start();
-    return answer.ok ? { check: answer.check } : { ...last, message: answer.message };
+    return answer.ok ? { check: answer.check } : { message: answer.message };
   }, NOT_CHECKED);
   return (
     <Card title={sentence('crossCutting.statusInstallationCheck')}>
