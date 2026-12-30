@@ -1,4 +1,4 @@
-import { asc } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createFakeBackupStorage } from '@/lib/backup-storage';
@@ -8,6 +8,7 @@ import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { backupName, pruneBackups, storedBackups } from './prune';
+import { callStorage } from './storage-calls';
 
 import type { BackupStorageError, FakeBackupStorage } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
@@ -16,6 +17,7 @@ import type { EpochMs } from '@/lib/time';
 // Monday 16 November 2026, 04:00 UTC: the first pass of a new installation.
 const AT = toEpochMs(Date.UTC(2026, 10, 16, 4));
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MAX_FILE_BYTES = 50_000_000;
 const CONTEXT = { deadline: toEpochMs(AT + DAY_MS), signal: new AbortController().signal };
 const PASS_ID = '2f6a9c14-7b3d-4e58-9a01-c4d7e8b2f590';
@@ -129,6 +131,22 @@ describe(
         await expect(incidentRows()).resolves.toStrictEqual([OPEN]);
       },
     );
+
+    it('[TRV-50] [CL-TRV-04] opens "backup failed" when the quota guard defers the listing, with an empty register', async () => {
+      const access = { storage, context: CONTEXT };
+      storage.failNext('list', { kind: 'rate_limited' }, toEpochMs(AT + HOUR_MS));
+      // The refusal of this call holds the next ones back.
+      await callStorage(db, access, async () => storage.list(CONTEXT));
+
+      await expect(prune()).resolves.toStrictEqual(NOTHING);
+
+      await expect(
+        db
+          .select({ causeKey: incidents.causeKey, status: incidents.status })
+          .from(incidents)
+          .where(eq(incidents.kind, 'backup_failed')),
+      ).resolves.toStrictEqual([OPEN]);
+    });
 
     it('[TRV-45] [TRV-50] [CL-TRV-04] leaves open an incident of this cause that was open before', async () => {
       await db.transaction(async (tx) => open(tx, VERIFICATION_FAILED));

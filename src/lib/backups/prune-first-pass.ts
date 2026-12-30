@@ -4,6 +4,7 @@ import { backups } from '@/lib/db';
 
 import type { BackupStorageError } from '@/lib/backup-storage';
 import type { Database } from '@/lib/db';
+import type { Deferred } from '@/lib/quotas';
 import type { SQL } from 'drizzle-orm';
 
 /**
@@ -14,7 +15,7 @@ import type { SQL } from 'drizzle-orm';
  */
 export async function isFirstPass(
   db: Database,
-  error: BackupStorageError,
+  error: BackupStorageError | Deferred,
   stored: SQL | undefined,
 ): Promise<boolean> {
   if (error.kind !== 'not_found') {
