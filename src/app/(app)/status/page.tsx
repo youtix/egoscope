@@ -8,6 +8,7 @@ import { IncidentsSection } from './incidents-section';
 import { PendingSection } from './pending-section';
 import { statusContext } from './queries';
 import { QuotasSection } from './quotas-section';
+import { RefetchSection } from './refetch-section';
 import { ServicesSection } from './services-section';
 import { StorageSection } from './storage-section';
 import { TasksSection } from './tasks-section';
@@ -38,7 +39,7 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       {/* --- Slot: run a task, which SX-status-run-task adds --- */}
 
-      {/* --- Slot: refetch, which SX-status-run-task adds --- */}
+      <RefetchSection />
 
       {/* --- Slot: installation check, which SX-status-installation-check adds --- */}
 

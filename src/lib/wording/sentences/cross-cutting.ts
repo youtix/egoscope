@@ -234,6 +234,22 @@ export const crossCuttingSentences = {
   statusRefetchNothingToRead:
     'Nothing to refetch yet: the stats source lists no season of this player. Try again after the next statistics update.',
 
+  // The status screen, its refetch section: the title, the hint of the question, the two
+  // scopes that the player page does not name, each list before a choice, a game in words,
+  // and the section with nothing to offer (STA-44, CL-STA-33, IHM-56, IHM-70)
+  statusRefetch: 'Refetch statistics',
+  statusRefetchHint:
+    'A refetch reads the data again from the stats source, consolidated games included, and uses its quota. An older game is refetched with its season, or from the page of its player.',
+  statusRefetchOneGame: 'One recent game',
+  statusRefetchOneHistory: 'The whole history of one player',
+  statusRefetchNoGame: 'Choose a game',
+  statusRefetchNoSeason: 'Choose a season',
+  statusRefetchNoPlayer: 'Choose a player',
+  statusRefetchGame: '{awayLocation} {awayName} at {homeLocation} {homeName}, {start}',
+  statusRefetchNothing: 'Nothing to refetch yet',
+  statusRefetchNothingReason:
+    'Games, seasons and players show here once the stats source is read for a followed player.',
+
   // The status screen, its task trigger: the service's status, its last accepted call and
   // that of each caller, the runtime cache, and the wake plan's next wake-up or why the plan
   // cannot be used (TRV-32, TRV-46, module map section 4)
