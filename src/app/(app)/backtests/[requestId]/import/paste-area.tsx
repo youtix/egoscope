@@ -4,7 +4,7 @@ import { useState } from 'react';
 
 import { checkPastedTextSize } from '@/lib/ai-exchange';
 import { usePasteDraft } from '@/lib/device-drafts';
-import { OnlineOnlySubmit } from '@/lib/offline';
+import { OnlineOnlySubmit, useOnlineStatus } from '@/lib/offline';
 import { formatInstant } from '@/lib/time';
 import { Button, ConfirmDialog, Form, FormField, Notice, PasteArea, Skeleton } from '@/lib/ui';
 import { formatMegabytes, label, sentence } from '@/lib/wording';
@@ -54,9 +54,10 @@ function draftStatus(draft: PasteDraft, timeZone: string): string | undefined {
     : label('ImportDraftStatus', 'request_already_imported');
 }
 
-/** The discard of both copies of the draft, after two confirmations, since the text cannot be recovered (IHM-28, IHM-42, IHM-58). */
+/** The discard of both copies of the draft, after two confirmations, since the text cannot be recovered (IHM-28, IHM-42); unavailable offline (IHM-58). */
 function DiscardDraft({ draft }: Readonly<{ draft: PasteDraft }>): ReactNode {
   const [message, setMessage] = useState<string | undefined>(undefined);
+  const isOffline = useOnlineStatus() === 'offline';
   const discard = async (): Promise<void> => {
     const outcome = await draft.discard();
     setMessage(outcome === 'discarded' ? undefined : sentence('imports.discardNeedsNetwork'));
@@ -79,6 +80,7 @@ function DiscardDraft({ draft }: Readonly<{ draft: PasteDraft }>): ReactNode {
           description: sentence('imports.discardDraftSecondDescription'),
           confirmLabel: sentence('imports.discardDraftForGood'),
         }}
+        {...(isOffline && { disabledReason: sentence('interface.unavailableOffline') })}
       />
     </Form>
   );
@@ -89,7 +91,7 @@ function DiscardDraft({ draft }: Readonly<{ draft: PasteDraft }>): ReactNode {
  * each change and on the server when online (IHM-42), the button that pastes the clipboard,
  * the picker of a text file, the characters received and the end of the text, and the
  * check, which waits while the text is empty or over the size limit in UTF-8 bytes
- * (CL-IMP-27), and while the device is offline (IHM-58). The text goes nowhere but into its draft and the check action. Render it
+ * (CL-IMP-27), and while the device is offline, as the discard does (IHM-58). The text goes nowhere but into its draft and the check action. Render it
  * where the screen has no Form of its own: it holds the form of the check and that of the
  * discard.
  */

@@ -49,6 +49,8 @@ const FEUD = 'public-feud';
 const INJURY = 'injury-return';
 const STORM_TYPE = { id: MEDIA_STORM, name: 'Media storm' };
 const FEUD_TYPE = { id: FEUD, name: 'Public feud' };
+const STORM_PATH = `/types/${MEDIA_STORM}` as const;
+const FEUD_PATH = `/types/${FEUD}` as const;
 const FIRST_GAME_ON = '2023-10-24';
 const NOTHING = {
   added: 0,
@@ -174,7 +176,7 @@ describe('importSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return { requestId: request.id, importId: saved.id };
   }
 
-  it('[IMP-35] [IMP-24] [CL-BKT-07] gives this import alone: its tally, an event added with a warning counted once, its periods, its supplement and its refusals', async () => {
+  it('[IMP-35] [IMP-24] [CL-BKT-07] [IHM-17] gives this import alone: its tally, an event added with a warning counted once, its periods, its supplement and its refusals', async () => {
     const { request, last } = await threeImports();
 
     const summary = await importSummary(db, { requestId: request.id, importId: last.id }, READ);
@@ -193,17 +195,18 @@ describe('importSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       },
       types: [
         // The storm, which the two imports before it covered.
-        { eventTypeId: MEDIA_STORM, name: 'Media storm', covered: null },
+        { eventTypeId: MEDIA_STORM, name: 'Media storm', path: STORM_PATH, covered: null },
         {
           eventTypeId: FEUD,
           name: 'Public feud',
+          path: FEUD_PATH,
           covered: { startOn: FIRST_GAME_ON, endOn: '2026-06-30' },
         },
       ],
       supplement: {
         types: [
-          { eventType: STORM_TYPE, firstUncoveredOn: '2026-11-03' },
-          { eventType: FEUD_TYPE, firstUncoveredOn: '2026-07-01' },
+          { eventType: STORM_TYPE, firstUncoveredOn: '2026-11-03', path: STORM_PATH },
+          { eventType: FEUD_TYPE, firstUncoveredOn: '2026-07-01', path: FEUD_PATH },
         ],
         offer: { action: 'create' },
       },
@@ -231,9 +234,10 @@ describe('importSummary', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         eventTypeId: MEDIA_STORM,
         name: 'Media storm',
+        path: STORM_PATH,
         covered: { startOn: FIRST_GAME_ON, endOn: '2025-06-30' },
       },
-      { eventTypeId: FEUD, name: 'Public feud', covered: null },
+      { eventTypeId: FEUD, name: 'Public feud', path: FEUD_PATH, covered: null },
     ]);
   });
 

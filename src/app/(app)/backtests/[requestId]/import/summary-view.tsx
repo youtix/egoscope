@@ -87,7 +87,7 @@ function Tally({
           {
             term: <GlossaryTerm term="followedPlayer" />,
             key: 'player',
-            details: player.displayName,
+            details: <TextLink href={player.path} label={player.displayName} />,
           },
           ...tallyItems(tally, notRecordedCount),
         ]}
@@ -129,13 +129,13 @@ function RemainingRefusals({
   );
 }
 
-/** What this import alone covers of each requested type, never the player's whole coverage (IMP-35). */
+/** What this import alone covers of each requested type, never the player's whole coverage (IMP-35), each leading to its sheet (IHM-17). */
 function Coverage({ types }: Pick<ImportSummary, 'types'>): ReactNode {
   return (
     <Card title={<GlossaryTerm term="coverage" />}>
       <DefinitionList
-        items={types.map(({ eventTypeId, name, covered }) => ({
-          term: name,
+        items={types.map(({ eventTypeId, name, path, covered }) => ({
+          term: <TextLink href={path} label={name} />,
           key: eventTypeId,
           details:
             covered === null
@@ -204,7 +204,10 @@ function OfferAction({
   );
 }
 
-/** The supplement that would cover what this import left out, and what can be done with it (IMP-35, BKT-06). */
+/**
+ * The supplement that would cover what this import left out, each line leading to the sheet
+ * of its type, and what can be done with it (IMP-35, BKT-06, IHM-17).
+ */
 function ProposedSupplement({
   supplement,
   day,
@@ -214,7 +217,9 @@ function ProposedSupplement({
     <Card title={sentence('backtests.proposedSupplements')}>
       <ul className="flex flex-col gap-2">
         {supplement.types.map((type) => (
-          <li key={type.eventType.id}>{uncoveredText(type, day)}</li>
+          <li key={type.eventType.id}>
+            <TextLink href={type.path} label={uncoveredText(type, day)} />
+          </li>
         ))}
       </ul>
       <OfferAction {...accept} offer={supplement.offer} />

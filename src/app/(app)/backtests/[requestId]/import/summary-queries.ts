@@ -15,12 +15,19 @@ import type { IsoDate } from '@/lib/stats-engine';
 import type { EpochMs } from '@/lib/time';
 import type { Route } from 'next';
 
-/** A type that the request asked, still validated, with the period that this import covers, or null. */
+/**
+ * A type that the request asked, still validated, with the address of its sheet (IHM-17) and
+ * the period that this import covers, or null.
+ */
 export type SummaryType = Readonly<{
   eventTypeId: string;
   name: string;
+  path: Route<`/types/${string}`>;
   covered: Readonly<{ startOn: IsoDate; endOn: IsoDate }> | null;
 }>;
+
+/** A type of the supplement, with the address of its sheet (IHM-17). */
+type SupplementType = UncoveredType & Readonly<{ path: Route<`/types/${string}`> }>;
 
 /** What the supplement offers: its creation, or the request to do to update or to wait for (CL-BKT-26). */
 export type SummaryOffer =
@@ -51,7 +58,7 @@ export type ImportSummary = Readonly<{
   tally: ImportTally;
   types: readonly SummaryType[];
   /** The supplement named after this import, or null. */
-  supplement: Readonly<{ types: readonly UncoveredType[]; offer: SummaryOffer }> | null;
+  supplement: Readonly<{ types: readonly SupplementType[]; offer: SummaryOffer }> | null;
   /** Empty when nothing was refused, and when a later import of the request replaced the refusals. */
   remainingRefusals: readonly RemainingRefusal[];
   statistics: SummaryStatistics;
@@ -81,7 +88,7 @@ async function typesOf(
     }
     const period = entry.coveredPeriods.find((one) => one.importId === importId);
     const covered = period === undefined ? null : { startOn: period.startOn, endOn: period.endOn };
-    return { eventTypeId, name, covered };
+    return { eventTypeId, name, path: paths.typeSheet(eventTypeId), covered };
   });
 }
 
@@ -104,9 +111,11 @@ async function supplementOf(
   const named = proposals.find(
     (one) => one.proposal === 'incomplete_import' && one.importId === importId,
   );
-  return named?.proposal === 'incomplete_import'
-    ? { types: named.types, offer: summaryOffer(named.offer) }
-    : null;
+  if (named?.proposal !== 'incomplete_import') {
+    return null;
+  }
+  const types = named.types.map((type) => ({ ...type, path: paths.typeSheet(type.eventType.id) }));
+  return { types, offer: summaryOffer(named.offer) };
 }
 
 /**
