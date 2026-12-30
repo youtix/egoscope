@@ -28,6 +28,8 @@ const LIST_BUDGET_MS = 120_000;
 const REQUEST_BUDGET_MS = 10_000;
 // The time a call to send may take through the fake, far more than it needs.
 const SEND_BUDGET_MS = 60_000;
+// The longest that a read made during a request may take, far more than it needs.
+const READ_WAIT_MS = 5000;
 // Past the one wait of a held-back call, before a second wait would end.
 const AFTER_ONE_WAIT_MS = 1500;
 const CHAT = 700_000_101;
@@ -384,8 +386,11 @@ describe('the deletion of sent Telegram messages', { timeout: DATABASE_TEST_TIME
     const holds: unknown[] = [];
     const { real, spy } = spyOnDelete();
     spy.mockImplementation(async (context, request) => {
-      // A transaction left open around the request would hold this read for ever.
-      holds.push(await db.select().from(quotaHolds));
+      // A transaction left open around the request would hold this read until the request ends.
+      const held = new Promise((resolve) => {
+        setTimeout(resolve, READ_WAIT_MS, 'held');
+      });
+      holds.push(await Promise.race([db.select().from(quotaHolds), held]));
       return real(context, request);
     });
 
