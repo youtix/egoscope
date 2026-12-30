@@ -86,7 +86,11 @@ test.describe('the backtest in progress banner', () => {
     await expect.poll(async () => keptCopies(page)).toContain('/');
 
     await page.context().setOffline(true);
-    await page.goto('/');
+    // The network cut may catch the refresh that the opening above started, which then
+    // fails over to a browser navigation to Home, so the test opens Home until one holds.
+    await expect(async () => {
+      await page.goto('/');
+    }).toPass();
 
     await expect(page.getByRole('status').filter({ hasText: /^Offline/u })).toBeVisible();
     await expect(bannerOf(page)).toContainText(second.player.name);
