@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 import { blockingErrorMessage, resultWarningMessage } from '@/lib/ai-exchange';
 import { formatDate, toIsoDate, toZoned } from '@/lib/time';
 import { CopyButton, Disclosure, LongText, Notice, StatusPill, TextLink } from '@/lib/ui';
@@ -17,10 +19,6 @@ import type { ReactNode } from 'react';
 
 /** The address of the import screen of each request that an offer names, by the request's identifier. */
 export type ImportPaths = Readonly<Record<number, Route<`/backtests/${string}/import`>>>;
-
-// The element that shows the correction message, which the copy button selects when the
-// phone refuses the clipboard, so that the owner copies it by a long press.
-const CORRECTION_TEXT_ID = 'import-correction-message';
 
 /** The lists that a cut lost, in the words of the recovery notice (CL-IMP-18). */
 function lostText(lostLists: TruncationRecovery['lostLists']): string {
@@ -171,9 +169,11 @@ export function ResultWarnings({
 /**
  * The correction message for the research AI, copied in one tap (IHM-43, IMP-21), with its
  * text folded under the button: when the phone refuses the clipboard, the text is selected
- * and the button says how to copy it by a long press.
+ * and the button says how to copy it by a long press. The message of a summary and that of
+ * a new preview can share the page, so each selects its own text.
  */
 export function CorrectionMessage({ text }: Readonly<{ text: string }>): ReactNode {
+  const textId = useId();
   return (
     <div className="flex flex-col gap-2">
       <CopyButton
@@ -181,12 +181,12 @@ export function CorrectionMessage({ text }: Readonly<{ text: string }>): ReactNo
         label={sentence('imports.copyCorrectionMessage')}
         copiedMessage={sentence('imports.correctionMessageCopied')}
         fallbackMessage={sentence('backtests.promptCopyRefused')}
-        selectTargetId={CORRECTION_TEXT_ID}
+        selectTargetId={textId}
       />
       <LongText
         label={sentence('imports.correctionMessage')}
         text={text}
-        id={CORRECTION_TEXT_ID}
+        id={textId}
         fold={{
           showAllLabel: sentence('backtests.promptShowAll'),
           showLessLabel: sentence('backtests.promptShowLess'),
