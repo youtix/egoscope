@@ -28,6 +28,7 @@ import { getProfile, processRecalculationJobs, requestFullRecalculation } from '
 import {
   DATABASE_TEST_TIMEOUT_MS,
   insertDeletedPlayerEntry,
+  insertPlayer,
   insertWithdrawalFingerprint,
   insertWithdrawnEventCount,
   MEDIA_STORM,
@@ -91,6 +92,8 @@ const LATER = toEpochMs(T + 3_600_000);
 const INITIAL = 'violet-ridge-lantern';
 // A direct connection string to a port where nothing listens, with a password of its own.
 const REFUSED_URL = 'postgresql://app:hunter2-value@127.0.0.1:2/egoscope?sslmode=verify-full';
+// The connection strings of a target at that port.
+const REFUSED_TARGET = { DATABASE_URL: REFUSED_URL, DATABASE_URL_UNPOOLED: REFUSED_URL };
 const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } } as const;
 // A backup of the storage, its size limit, and the bounds of the calls to it.
 const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
@@ -106,6 +109,8 @@ const RESTORED_EMPTY = [
   'Players deleted again: 0. Events withdrawn again: 0.',
   'Changes made after 2026-12-01T09:00:00.000Z — imports, corrections, dismissals, requalifications, settings — are lost.',
 ];
+const LEDGER_LEFT_BEHIND =
+  'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.';
 const NEXT_STEP =
   'Next step: run the installation check of the status screen, which rewrites the wake plan.';
 const USAGE =
@@ -176,11 +181,7 @@ function printed() {
 const refusalOf = (line: string) => [1, { info: [], error: [`✖ restore: ${line}`] }];
 
 /** What the command restores from `source`, a full export, with `steps`. */
-const restoring = (source: Source, steps: RestoreSteps = stepsOf(null)) => ({
-  source,
-  key: null,
-  steps,
-});
+const restoring = (source: Source, steps = stepsOf(null)) => ({ source, key: null, steps });
 
 /** A target that holds an account already, as the current database of an installation does. */
 async function withAccount(db: Database): Promise<Database> {
@@ -212,12 +213,7 @@ const ledgerOf = async (db: Database) => ({
  */
 function commandInto(target: Database, variables: Readonly<Record<string, string>> = {}): void {
   vi.mocked(readServerEnv).mockReturnValue(
-    parseServerEnv({
-      ...process.env,
-      DATABASE_URL: REFUSED_URL,
-      DATABASE_URL_UNPOOLED: REFUSED_URL,
-      ...variables,
-    }),
+    parseServerEnv({ ...process.env, ...REFUSED_TARGET, ...variables }),
   );
   harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
   harness.getPreviousDirectDb.mockResolvedValue(NOT_CONFIGURED);
@@ -289,14 +285,27 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
+  it('[TRV-53] [CL-TRV-06] refuses to run without FINGERPRINT_KEY, which the withdrawal ledger needs, and leaves a new target empty', async () => {
+    const source = await freshDatabase();
+    await insertPlayer(source);
+    const file = fileOf(await exported(source));
+    await commandIntoNew({ INITIAL_PASSWORD: INITIAL, FINGERPRINT_KEY: '' });
+    const output = printed();
+
+    const status = await main([file]);
+
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        'FINGERPRINT_KEY is not set: set it to the value that the installation uses, by which the restore finds what the withdrawal ledger says to erase again. Nothing was restored.',
+      ),
+    );
+    expect(harness.migrateDatabase).not.toHaveBeenCalled();
+  });
+
   it('[TRV-53] [TRV-64] stops on a target it cannot reach, and never names its host nor its password', async () => {
     const file = fileOf(await exported(await freshDatabase()));
 
-    const { status, lines } = run([file], {
-      INITIAL_PASSWORD: INITIAL,
-      DATABASE_URL: REFUSED_URL,
-      DATABASE_URL_UNPOOLED: REFUSED_URL,
-    });
+    const { status, lines } = run([file], { INITIAL_PASSWORD: INITIAL, ...REFUSED_TARGET });
 
     expect(status).toBe(1);
     expect(lines).toContain(
@@ -335,7 +344,7 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         info: [
           `Restored the backup of 2026-12-01T09:00:00.000Z: ${String(counts.players)} players, ${String(counts.events)} events, ${String(counts.cases)} cases, ${String(counts.researchResults)} research results.`,
           ...RESTORED_EMPTY.slice(1),
-          'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
+          LEDGER_LEFT_BEHIND,
           'The consistency check passed.',
           'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
           NEXT_STEP,
@@ -397,7 +406,9 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const target = await withAccount(await freshDatabase());
     const output = printed();
 
-    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }));
+    const nothing = { playersDeletedAgain: 0, eventsWithdrawnAgain: 0, eventsToCheck: [] };
+    const steps = { ...stepsOf(null), reapplyLedger: () => nothing };
+    const status = await restoreFrom(target, restoring({ kind: 'file', path: file }, steps));
 
     expect([status, output()]).toStrictEqual([
       1,
@@ -490,14 +501,16 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ])(
     '[TRV-53] [CL-TRV-06] [CL-DSN-08] restores into the target of its environment, new and empty, which it migrates first, the previous database %s',
     async (_what, given, restructure) => {
-      const file = fileOf(await exported(await freshDatabase()));
+      const source = await freshDatabase();
+      const deletedSince = await insertPlayer(source);
+      const file = fileOf(await exported(source));
       const previous = await freshDatabase();
       await insertWithdrawalFingerprint(previous, {
         playerId: 'player-a',
         eventTypeId: MEDIA_STORM,
         reference: T,
       });
-      await insertDeletedPlayerEntry(previous, 'player-b');
+      await insertDeletedPlayerEntry(previous, deletedSince.id);
       await insertWithdrawnEventCount(previous, 3);
       await previous.execute(restructure);
       const target = await commandIntoNew({ INITIAL_PASSWORD: INITIAL });
@@ -508,17 +521,14 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
       const status = await main([file]);
 
-      const ledgerWarning = given
-        ? []
-        : [
-            'The withdrawal ledger could not be carried over: events withdrawn after 2026-12-01T09:00:00.000Z may be back and must be withdrawn again.',
-          ];
       expect([status, output()]).toStrictEqual([
         0,
         {
           info: [
-            ...RESTORED_EMPTY,
-            ...ledgerWarning,
+            'Restored the full export of 2026-12-01T09:00:00.000Z: 1 players, 0 events, 0 cases, 0 research results.',
+            `Players deleted again: ${given ? '1' : '0'}. Events withdrawn again: 0.`,
+            ...RESTORED_EMPTY.slice(2),
+            ...(given ? [] : [LEDGER_LEFT_BEHIND]),
             'The consistency check passed.',
             'The target had no account: log in with INITIAL_PASSWORD, then choose a new password.',
             NEXT_STEP,
@@ -527,10 +537,10 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         },
       ]);
       const ledger = await ledgerOf(target);
-      expect(ledger).toStrictEqual(
-        given ? await ledgerOf(previous) : { fingerprints: [], deletedPlayers: [], counter: [] },
-      );
-      expect(ledger.counter).toStrictEqual(given ? [{ value: 3 }] : []);
+      const counterAlone = { fingerprints: [], deletedPlayers: [], counter: [{ value: 0 }] };
+      expect(ledger).toStrictEqual(given ? await ledgerOf(previous) : counterAlone);
+      expect(ledger.counter).toStrictEqual([{ value: given ? 3 : 0 }]);
+      await expect(target.$count(followedPlayers)).resolves.toBe(given ? 0 : 1);
     },
   );
 

@@ -33,3 +33,4 @@ export type { CommittedPlayerTelegramStep, PlayerTelegramDeletion } from './play
 export type { PlayerEraser } from './erase-player';
 
 // reapply.ts: reapplyLedger
+export { reapplyLedger } from './reapply';
