@@ -28,7 +28,7 @@ async function generate(page: Page, idea?: string): Promise<void> {
 }
 
 test.describe('the exploration round trip', () => {
-  test('[IHM-31] [IHM-42] [TAX-17] [CA-TAX-17] [CA-TAX-08] keeps a general paste through a reload, refuses a research result, then creates only the ticked type', async ({
+  test('[IHM-31] [IHM-42] [TAX-17] [CA-TAX-17] [CA-TAX-08] [CL-IHM-04] keeps a general paste through a reload, refuses a research result, then creates only the ticked type', async ({
     page,
   }) => {
     await logInAsOwner(page);
@@ -42,6 +42,7 @@ test.describe('the exploration round trip', () => {
 
     await field.fill(RESPONSE);
     await expect(page.getByText(/^Draft saved at /u)).toBeVisible();
+    await expect(page.getByText('Times in Paris time')).toBeVisible();
     await page.reload();
     await expect(page.getByRole('region', { name: 'Prompt' })).toHaveCount(0);
     await generate(page);
