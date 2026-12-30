@@ -5,23 +5,23 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 
 import { requireSession } from '@/lib/auth';
-import { getDb, transaction } from '@/lib/db';
+import { getDb } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
-import { changedElsewhere, err, ok, toActionState } from '@/lib/result';
+import { changedElsewhere, err, toActionState } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
-import { distributeEvent, listByStatus, requalifyEvent } from '@/lib/taxonomy';
-import { eraseEventWithScope } from '@/lib/withdrawal';
+import { listByStatus } from '@/lib/taxonomy';
 import { sentence } from '@/lib/wording';
 
 import { currentEvent, namesOf } from './review-facts';
 import { CHOICE_FIELD, TARGET_FIELD } from './review-fields';
 import { readReview } from './schema';
+import { settled } from './settlement';
 
 import type { CurrentEvent } from './review-facts';
 import type { FormRefusal, ReviewRequest } from './schema';
-import type { Database, DatabaseError, NoLongerExists, Transaction } from '@/lib/db';
+import type { Database, DatabaseError, NoLongerExists } from '@/lib/db';
 import type { EventRow } from '@/lib/events';
 import type {
   ActionMessages,
@@ -30,7 +30,7 @@ import type {
   FailureMessage,
   Result,
 } from '@/lib/result';
-import type { ReviewOutcome, ReviewRefusal } from '@/lib/taxonomy';
+import type { ReviewRefusal } from '@/lib/taxonomy';
 import type { ScopeRefusal } from '@/lib/withdrawal';
 import type { Route } from 'next';
 
@@ -146,43 +146,6 @@ const MESSAGES: ActionMessages<Refusal> = {
   changedElsewhere: sentence('interface.changedElsewhereMessage'),
   failed: refusalMessage,
 };
-
-/** The taxonomy operation of the choice: a requalification or a distribution (TAX-25, TAX-29). */
-async function chosen(
-  tx: Transaction,
-  { eventId, expectedVersion }: ReviewTarget,
-  request: ReviewRequest,
-): Promise<Result<ReviewOutcome, ReviewRefusal>> {
-  return request.mark === 'to_requalify'
-    ? requalifyEvent(tx, eventId, { expectedVersion, choice: request.choice })
-    : distributeEvent(tx, eventId, { expectedVersion, choice: request.choice });
-}
-
-/**
- * Settles the event of `target` by `request` in one transaction, all or nothing (module map
- * §1.7, "Erase an event while requalifying or distributing"; TAX-25, TAX-26, TAX-29,
- * CL-TAX-09): the taxonomy operation records the choice and its count on the version; when
- * it finds the event fitting no type, the erasure with a withdrawal's scope, no fingerprint
- * and no counter, follows in the same transaction, whose refusal rolls the choice back.
- * In Lot 1 no message was sent about the event, so the erasure reads none.
- */
-async function settled(
-  target: ReviewTarget,
-  request: ReviewRequest,
-): Promise<Result<ReviewOutcome, ReviewRefusal | ScopeRefusal | DatabaseError>> {
-  return transaction<ReviewOutcome, ReviewRefusal | ScopeRefusal>(async (tx) => {
-    const outcome = await chosen(tx, target, request);
-    if (!outcome.ok || outcome.value.kind === 'settled') {
-      return outcome;
-    }
-    const { cause } = outcome.value;
-    const erased = await eraseEventWithScope(tx, target.eventId, {
-      kind: cause,
-      sentMessageIds: [],
-    });
-    return erased.ok ? ok(outcome.value) : err(erased.error);
-  });
-}
 
 /**
  * The refusal of a choice as the form shows it: a stale version comes with the event as it
