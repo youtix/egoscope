@@ -7,7 +7,13 @@ import { redirect } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
-import { createTestDatabase, eventTypes, getDb, serveTestDatabase } from '@/lib/db';
+import {
+  createTestDatabase,
+  eventTypes,
+  getDb,
+  parameterOverrides,
+  serveTestDatabase,
+} from '@/lib/db';
 import { draftKey } from '@/lib/device-drafts';
 import { guardScreen } from '@/lib/navigation';
 import { reject, seedCandidateTypes } from '@/lib/taxonomy';
@@ -191,6 +197,23 @@ describe('ExploreNewTypesPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const heading = screen.getByRole('heading', { level: 1 });
     expect(within(heading).getByRole('button', { name: 'Explore new types' })).toBeVisible();
     expect(screen.getByText(definition('explorationPrompt').text)).toBeInTheDocument();
+  });
+
+  it('[TRV-71] [CL-IHM-04] states once the owner’s zone, in which it dates the kept draft', async () => {
+    const db = await servedDatabase();
+    await db
+      .insert(parameterOverrides)
+      .values({ parameterKey: 'display.timeZone', value: 'America/New_York' });
+    const user = userEvent.setup();
+
+    await generate(user);
+
+    expect(screen.getAllByText('Times in New York time')).toHaveLength(1);
+    expect(screen.queryByText(/^Draft saved at /u)).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('textbox', { name: 'Pasted text' }));
+    await user.paste(TWO_TYPES);
+    expect(await screen.findByText('Draft saved at Thu 26 Nov 2026, 04:00')).toBeVisible();
+    expect(screen.getAllByText('Times in New York time')).toHaveLength(1);
   });
 
   it('[IHM-10] goes where the guard sends a device without a session', async () => {
