@@ -446,7 +446,7 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[SEN-11] [SEN-06] [CL-SEN-29] keeps the types its co-occurring criterion recorded, one withdrawn since, while its flags give the types on its game now', async () => {
+  it('[SEN-11] [SEN-06] [IHM-17] [CL-SEN-29] keeps the types its co-occurring criterion recorded, one withdrawn since, while its flags give the types on its game now, each leading to its sheet', async () => {
     const view = await openCase(world.excluded.id);
     const criteria = partOf(view, 'Criteria met');
     const flags = partOf(view, 'Flagged for review');
@@ -457,8 +457,11 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         "Same game as a case of Player's birthdaySame game as a case of Locker room rift",
       ],
     ]);
-    expect(within(flags).getByText("Same game as a case of Player's birthday")).toBeVisible();
+    expect(flags).toHaveTextContent("Same game as a case of Player's birthday");
     expect(within(flags).queryByText(/Locker room rift/u)).not.toBeInTheDocument();
+    expect(within(flags).getByRole('link')).toHaveAttribute('href', '/types/birthday');
+    const rift = within(criteria).getByRole('link', { name: 'Locker room rift' });
+    expect(rift).toHaveAttribute('href', `/types/${WITHDRAWN_TYPE}`);
   });
 
   it('[SEN-16] [CL-SEN-11] [CL-SEN-12] shows the review flags, and beside them that the source reports no ejections', async () => {
@@ -488,13 +491,11 @@ describe('the case block', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[SEN-06] [CL-SEN-06] marks a co-occurring case with the other types of its game while the parameter keeps it valid, no criterion recorded', async () => {
     const view = await openCase(coOccurring.id);
     const flags = partOf(view, 'Flagged for review');
-    const excluded = partOf(await openCase(world.excluded.id), 'Flagged for review');
 
     expect(factsNamed(partOf(view, 'Case'), ['Status'])).toStrictEqual([['Status', 'Measured']]);
     expect(itemsOf(flags)).toStrictEqual(['co-occurring']);
-    expect(within(flags).getByText('Same game as a case of Media storm')).toBeVisible();
+    expect(flags).toHaveTextContent('Same game as a case of Media storm');
     expect(within(view).queryByText(/^Co-occurring$/u)).not.toBeInTheDocument();
-    expect(within(excluded).getByText("Same game as a case of Player's birthday")).toBeVisible();
   });
 
   it('[IHM-15] renders the label of each defined term as the glossary term that opens its definition', async () => {

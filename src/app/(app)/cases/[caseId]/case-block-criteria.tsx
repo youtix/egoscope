@@ -1,12 +1,14 @@
 import { z } from 'zod';
 
-import { Badge, GlossaryTerm } from '@/lib/ui';
+import { paths } from '@/lib/navigation';
+import { Badge, GlossaryTerm, TextLink } from '@/lib/ui';
 import { formatCount, formatDecimal, sentence, valueLabel } from '@/lib/wording';
 
 import { Facts, NamedCard } from './case-block-facts';
 
 import type { Fact } from './case-block-facts';
 import type { CaseCriterion, CaseDetail } from '@/lib/sensitivity';
+import type { TypeRef } from '@/lib/taxonomy';
 import type { ReactNode } from 'react';
 
 // The decimals of minutes: whole from the source, a half in the threshold (SEN-12).
@@ -30,10 +32,10 @@ const OPPONENT_RECORD = z.object({
 
 type Values = CaseCriterion['triggeringValues'];
 
-/** The names of the other types of a co-occurring case: as its criterion recorded them, and now (SEN-06). */
+/** The other types of a co-occurring case: as its criterion recorded them, and now (SEN-06). */
 export type CoOccurringTypes = Readonly<{
-  recorded: readonly string[];
-  current: readonly string[];
+  recorded: readonly TypeRef[];
+  current: readonly TypeRef[];
 }>;
 
 /** The calculated stakes of a play-in game or a playoff game (SEN-14, CL-STA-18). */
@@ -82,11 +84,27 @@ function unusualStakesOf(criterion: CaseCriterion): string {
   });
 }
 
-/** The values that triggered a criterion, written for the owner (SEN-11 to SEN-15, SEN-06). */
-function valuesOf(
-  criterion: CaseCriterion,
-  coOccurringTypes: readonly string[],
-): readonly string[] {
+/**
+ * "Same game as a case of {type}", the name of that type alone leading to its sheet
+ * (IHM-17, SEN-06). The name ends the sentence, whose words it may repeat.
+ */
+function CoOccurringLine({ type }: Readonly<{ type: TypeRef }>): ReactNode {
+  const text = sentence('sensitivity.coOccurringValues', { type: type.name });
+  const at = text.lastIndexOf(type.name);
+  return (
+    <>
+      {text.slice(0, at)}
+      <TextLink href={paths.typeSheet(type.id)} label={type.name} />
+      {text.slice(at + type.name.length)}
+    </>
+  );
+}
+
+/**
+ * The values that triggered a criterion, written for the owner (SEN-11 to SEN-15). Those of
+ * the co-occurring criterion, its types, lead to their sheets and are written apart.
+ */
+function valuesOf(criterion: CaseCriterion): readonly string[] {
   switch (criterion.criterion) {
     case 'playing_time_too_low': {
       const { minutes, threshold } = PLAYING_TIME.parse(criterion.triggeringValues);
@@ -106,9 +124,7 @@ function valuesOf(
     case 'opponent_strength': {
       return [recordOf(criterion.triggeringValues)];
     }
-    case 'co_occurring': {
-      return coOccurringTypes.map((type) => sentence('sensitivity.coOccurringValues', { type }));
-    }
+    case 'co_occurring':
     case 'manual': {
       return [];
     }
@@ -117,12 +133,14 @@ function valuesOf(
 
 /**
  * A criterion met: its name, "Co-occurring" as the glossary term that opens its definition
- * (IHM-15), its condition, flagged or calculated, then the values that triggered it.
+ * (IHM-15), its condition, flagged or calculated, then the values that triggered it, the
+ * co-occurring one with each of its types.
  */
-function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly string[]): Fact {
+function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly TypeRef[]): Fact {
   const condition =
     criterion.condition === null ? [] : [valueLabel('CriterionCondition', criterion.condition)];
-  const lines = [...condition, ...valuesOf(criterion, coOccurringTypes)];
+  const lines = [...condition, ...valuesOf(criterion)];
+  const types = criterion.criterion === 'co_occurring' ? coOccurringTypes : [];
   return {
     key: [criterion.criterion, ...condition].join('-'),
     term:
@@ -131,7 +149,14 @@ function criterionFact(criterion: CaseCriterion, coOccurringTypes: readonly stri
       ) : (
         valueLabel('DoubtfulCaseCriterion', criterion.criterion)
       ),
-    details: lines.map((line) => <span key={line}>{line}</span>),
+    details: [
+      ...lines.map((line) => <span key={line}>{line}</span>),
+      ...types.map((type) => (
+        <span key={type.id}>
+          <CoOccurringLine type={type} />
+        </span>
+      )),
+    ],
   };
 }
 
@@ -157,7 +182,7 @@ function notEvaluable(detail: CaseDetail): readonly Fact[] {
 export function CaseCriteria({
   detail,
   coOccurringTypes,
-}: Readonly<{ detail: CaseDetail; coOccurringTypes: readonly string[] }>): ReactNode {
+}: Readonly<{ detail: CaseDetail; coOccurringTypes: readonly TypeRef[] }>): ReactNode {
   const facts = [
     ...detail.criteria.map((criterion) => criterionFact(criterion, coOccurringTypes)),
     ...notEvaluable(detail),
@@ -179,7 +204,7 @@ export function CaseCriteria({
 export function CaseFlags({
   detail,
   coOccurringTypes,
-}: Readonly<{ detail: CaseDetail; coOccurringTypes: readonly string[] }>): ReactNode {
+}: Readonly<{ detail: CaseDetail; coOccurringTypes: readonly TypeRef[] }>): ReactNode {
   const mentions = [
     ...(detail.referenceInstantOrigin === 'uncertain_precedence_shift'
       ? [sentence('sensitivity.uncertainPrecedence')]
@@ -200,7 +225,9 @@ export function CaseFlags({
         </ul>
       )}
       {coOccurringTypes.map((type) => (
-        <p key={type}>{sentence('sensitivity.coOccurringValues', { type })}</p>
+        <p key={type.id}>
+          <CoOccurringLine type={type} />
+        </p>
       ))}
       <p className="text-ink-muted">{sentence('sensitivity.noEjectionReported')}</p>
     </NamedCard>
