@@ -112,7 +112,7 @@ describe('INSTALL_GUIDES', () => {
         ],
       ],
       [
-        'iPhone and iPad, Chrome, Firefox and Edge',
+        'iPhone and iPad, Chrome, Firefox and Microsoft Edge',
         [
           'Tap the Share button next to the address bar.',
           'Tap "Add to Home Screen", under "More" if you do not see it, then tap "Add".',
@@ -142,7 +142,7 @@ describe('INSTALL_GUIDES', () => {
         ],
       ],
       [
-        'Computer, Edge',
+        'Computer, Microsoft Edge',
         [
           'Click the app icon at the right end of the address bar, or open the menu and choose "Apps", then "Install this site as an app".',
           'Confirm with "Install".',

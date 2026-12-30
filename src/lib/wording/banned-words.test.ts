@@ -92,6 +92,23 @@ describe('banned betting vocabulary', () => {
     }).not.toThrow();
   });
 
+  it('[VUE-02] [IHM-50] lets the name Microsoft Edge through, and still flags edge alone', () => {
+    expect(() => {
+      assertNoBettingWords('Computer, Microsoft Edge');
+      assertNoBettingWords('iPhone and iPad, Chrome, Firefox and Microsoft Edge');
+      assertNoBettingWords('MICROSOFT EDGE, microsoft edge.');
+    }).not.toThrow();
+    expect(() => {
+      assertNoBettingWords('Computer, Edge');
+    }).toThrow(new Error('The text holds banned betting words: edge.'));
+    expect(() => {
+      assertNoBettingWords('Open Microsoft Edge to get an edge.');
+    }).toThrow(new Error('The text holds banned betting words: edge.'));
+    expect(() => {
+      assertNoBettingWords('Microsoft Edge has edges.');
+    }).toThrow(new Error('The text holds banned betting words: edges.'));
+  });
+
   it('[IHM-50] [TEL-05] lets forecast through only in the terms of file 10 and the labels derived from them', () => {
     expect(() => {
       assertNoBettingWords(

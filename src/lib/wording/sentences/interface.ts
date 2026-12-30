@@ -320,11 +320,11 @@ export const interfaceSentences = {
   helpNoInstallation:
     'If your browser is not listed or offers no installation, keep using Egoscope in a browser tab: you only miss the icon and the full screen.',
   helpBrowserIosSafari: 'iPhone and iPad, Safari',
-  helpBrowserIosOther: 'iPhone and iPad, Chrome, Firefox and Edge',
+  helpBrowserIosOther: 'iPhone and iPad, Chrome, Firefox and Microsoft Edge',
   helpBrowserAndroidChrome: 'Android, Chrome',
   helpBrowserSamsungInternet: 'Android, Samsung Internet',
   helpBrowserDesktopChrome: 'Computer, Chrome',
-  helpBrowserDesktopEdge: 'Computer, Edge',
+  helpBrowserDesktopEdge: 'Computer, Microsoft Edge',
   helpStepIosSafariShare: 'Tap the Share button in the Safari bar.',
   helpStepIosSafariAdd: 'Scroll down and tap "Add to Home Screen".',
   helpStepIosSafariConfirm: 'Tap "Add".',
