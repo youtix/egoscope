@@ -8,6 +8,7 @@ import { readsOf, settle } from './fixed-point';
 import { acrossDatabases } from './fixed-point-order';
 import { COVERED, LOT_1, PASSES_TIMEOUT_MS, seed } from './fixed-point-test-support';
 
+import type { PlayerReads } from './fixed-point';
 import type { Database } from '@/lib/db';
 import type { StatsSourceAccess } from '@/lib/stats-source';
 
@@ -37,9 +38,7 @@ async function openDatabase(): Promise<Database> {
 }
 
 /** What the screens show after `write` on a database of its own, which its passes also reach through `getDirectDb()`. */
-async function readsAfter(
-  write: (db: Database) => Promise<void>,
-): Promise<ReadonlyMap<string, unknown>> {
+async function readsAfter(write: (db: Database) => Promise<void>): Promise<PlayerReads> {
   const database = await createTestDatabase();
   const stopServing = serveTestDatabase(database);
   try {
