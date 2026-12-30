@@ -290,6 +290,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect([...instanceScenarios.keys()]).toStrictEqual([
       'own-article-fate',
       'own-backtest-block',
+      'own-bereavement-event',
       'own-bereavement-request-to-do',
       'own-copied-requests',
       'own-detection-journal',
