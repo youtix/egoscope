@@ -1,4 +1,4 @@
-import { eq, isNotNull, max } from 'drizzle-orm';
+import { desc, eq, isNotNull } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -70,9 +70,16 @@ const NO_REFERENCE = {
 };
 
 /** The identifier of the last import, which the audit saved. */
-async function savedImportId({ db }: AuditWorld) {
-  const [last] = await db.select({ id: max(imports.id) }).from(imports);
-  return last?.id;
+async function savedImportId({ db }: AuditWorld): Promise<number> {
+  const [last] = await db
+    .select({ id: imports.id })
+    .from(imports)
+    .orderBy(desc(imports.id))
+    .limit(1);
+  if (last === undefined) {
+    throw new Error('The audit saved no import.');
+  }
+  return last.id;
 }
 
 /** The player of the world and their request, with the event that the import saved and its case. */
@@ -114,7 +121,7 @@ describe('the last operations of the audit', () => {
         .filter((facts) => JSON.stringify(facts).includes('statistics-update'));
       const entry = (
         messageKey: string,
-        references: Readonly<{ importId?: number | undefined }> = {},
+        references: Readonly<{ importId?: number }> = {},
       ): unknown =>
         expect.objectContaining({
           ...NO_REFERENCE,
@@ -193,12 +200,26 @@ describe('the last operations of the audit', () => {
       await runOperations(world, Object.fromEntries(operations.slice(0, -1)));
       const importId = await savedImportId(world);
       const { playerId, reference, playerEventId, caseId } = await savedStateOf(world);
-      const [corrected, excluded] = ['historical_event_corrected', 'case_excluded'] as const;
-      // The operations before the deletion leave no entry about an event that stays, nor about a case.
+      const namedByOperations = await namedOf(world);
+      // One entry with technical details about each thing of the player. The operations before the
+      // deletion leave none about an event that stays, nor about a case, and no details about the
+      // player, their request or their import.
+      const technicalDetails = { errorMessage: `${fixtures.player}, ${reference}` };
+      const detailed = [
+        { messageKey: 'player_paused', playerId, technicalDetails },
+        {
+          messageKey: 'backtest_request_created',
+          backtestRequestId: world.requestId,
+          technicalDetails,
+        },
+        { messageKey: 'import_saved', importId, technicalDetails },
+        { messageKey: 'historical_event_corrected', playerEventId, technicalDetails },
+        { messageKey: 'case_excluded', caseId, technicalDetails },
+      ] as const;
       await world.db.transaction(async (tx) => {
-        const technicalDetails = { errorMessage: `${fixtures.player}, ${reference}` };
-        await record(tx, { messageKey: corrected, playerEventId, technicalDetails });
-        await record(tx, { messageKey: excluded, caseId, technicalDetails });
+        for (const entry of detailed) {
+          await record(tx, entry);
+        }
       });
       const markers = [
         { name: 'player', text: fixtures.player },
@@ -206,24 +227,24 @@ describe('the last operations of the audit', () => {
       ];
       const names = markers.map(({ name }) => name);
       const shownBefore = await leaksOf(world.db, markers);
-      const namedBefore = await namedOf(world);
       await runOperations(world, Object.fromEntries(operations.slice(-1)));
 
-      expect(namedBefore).toStrictEqual({
+      expect(namedByOperations).toStrictEqual({
         playerId: [playerId],
         backtestRequestId: [world.requestId],
         importId: [importId],
-        playerEventId: [playerEventId],
-        caseId: [caseId],
+        playerEventId: [],
+        caseId: [],
       });
+      const written = detailed.map(({ messageKey }) => messageKey);
       const inList = { place: 'journal list' };
       expect(shownBefore.filter(({ place }) => !['text', 'export'].includes(place))).toStrictEqual([
-        ...[corrected, excluded].flatMap((messageKey) =>
+        ...written.flatMap((messageKey) =>
           names.map((marker) => ({ place: 'technical details', messageKey, marker })),
         ),
-        ...[excluded, corrected].flatMap((messageKey) =>
-          names.map((marker) => ({ ...inList, messageKey, marker })),
-        ),
+        ...written
+          .toReversed()
+          .flatMap((messageKey) => names.map((marker) => ({ ...inList, messageKey, marker }))),
         { ...inList, messageKey: 'player_team_change_observed', marker: 'player' },
         { ...inList, messageKey: 'import_saved', marker: 'request' },
         { ...inList, messageKey: 'import_refused', marker: 'request' },
