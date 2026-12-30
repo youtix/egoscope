@@ -53,6 +53,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
     'service_call_failed',
     'incident_opened',
     'import_refused',
+    'import_saved',
     'parameter_changed',
     'calculation_parameter_changed',
     'parameter_reset',
@@ -64,6 +65,8 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
     'event_withdrawn',
     'historical_event_corrected',
     'historical_event_deleted',
+    'player_withdrawn',
+    'player_data_deleted',
   ),
   ...provenBy('auth/account', 'password_reset'),
   ...provenBy('auth/lockout', 'password_change_refused', 'password_change_refused_while_locked'),
@@ -97,6 +100,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('collection/sources', 'press_source_added', 'press_source_edited'),
   ...provenBy('games/ingest', 'stats_status_unknown'),
   ...provenBy('games/mapping', 'mapping_confirmed', 'mapping_changed'),
+  ...provenBy('games/refetch', 'statistics_refetch_requested'),
   ...provenBy('incidents/hide', 'incident_hidden'),
   ...provenBy('incidents/lifecycle', 'warning_opened', 'reminder_opened', 'incident_closed'),
   ...provenBy(
@@ -121,13 +125,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
     'player_birthday_removed',
     'birthday_cleared_after_mapping_change',
   ),
-  ...provenBy(
-    'players/status',
-    'player_paused',
-    'player_reactivated',
-    'player_withdrawn',
-    'pause_suggestion_declined',
-  ),
+  ...provenBy('players/status', 'player_paused', 'player_reactivated', 'pause_suggestion_declined'),
   ...provenBy('players/teams', 'player_team_change_observed', 'player_team_change_entered'),
   ...provenBy(
     'scheduler/execute',
@@ -144,6 +142,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('scheduler/missed', 'task_run_missed'),
   ...provenBy('scheduler/postponement', 'task_run_postponed'),
   ...provenBy('sensitivity/manual-decisions', 'case_excluded', 'case_reinstated'),
+  ...provenBy('tasks/installation-check', 'installation_check_passed', 'installation_check_failed'),
   ...provenBy('tasks/purge', 'data_purged'),
   ...provenBy('taxonomy/criterion-switch', 'criterion_switch_changed'),
   ...provenBy('taxonomy/lifecycle', 'type_rejected', 'type_reopened'),
@@ -154,11 +153,6 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('taxonomy/split', 'type_split'),
   ...provenBy('taxonomy/validate', 'type_validated'),
   ...provenBy('taxonomy/withdrawal', 'type_withdrawn', 'type_reactivated'),
-  // Lot 1, still to come.
-  ...toCome('#242', 'import_saved'),
-  ...toCome('#235', 'player_data_deleted'),
-  ...toCome('#251', 'installation_check_passed', 'installation_check_failed'),
-  ...toCome('#254', 'statistics_refetch_requested'),
   // Lot 2, still to come: the audits of its areas prove them (TEL-34).
   ...toCome(
     '#980',
