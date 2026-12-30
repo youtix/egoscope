@@ -1,21 +1,43 @@
-// Stand-in, replaced by PT-lot1-journey: the scheduler posts one tick, whose work nobody waits
-// for, since the player to read is seeded with their figures already calculated.
-import { TEST_CRON_SECRET } from '../fixtures/hermetic-server';
+// The work that follows the import: the scheduler measures the cases and calculates the profile,
+// on the page of the player. The save asks for that work itself, so the first look may find it
+// done; the component tests of the summary and of the player's page prove its states in progress.
 import { expect } from '../fixtures/test';
+import { tickUntil } from './ticks';
 
-import type { APIRequestContext } from '@playwright/test';
+import type { Page } from '@playwright/test';
 
-const TICK = '/api/tick';
-const ACCEPTED = 202;
 const UNAUTHORIZED = 401;
 
-/** Posts a tick without the secret, which the app refuses, then with it, which it accepts (TRV-65). */
-export async function runScheduledWork(request: APIRequestContext): Promise<void> {
-  const refused = await request.post(TICK);
+/** What the calculation gives: a profile of the type, with that number of valid cases. */
+type Awaited = Readonly<{ eventType: string; validCaseCount: number }>;
+
+/** Loads the page of the player again, and says whether the profile of the type is calculated. */
+async function isCalculated(page: Page, { eventType, validCaseCount }: Awaited): Promise<boolean> {
+  await page.reload();
+  const main = page.getByRole('main');
+  const line = main.getByRole('listitem', { name: eventType, exact: true });
+  await expect(line).toBeVisible();
+  const count = String(validCaseCount);
+  const counted = await line
+    .getByText(`${count} valid cases: ${count} historical`, { exact: true })
+    .count();
+  const awaited = await main
+    .getByText('Recalculation in progress')
+    .or(main.getByText('Awaiting statistics'))
+    .count();
+  return counted === 1 && awaited === 0;
+}
+
+/**
+ * Posts a tick without the secret, which the app refuses (TRV-65), then lets the scheduler work
+ * until the page of the player, which `page` shows, gives the calculated profile.
+ */
+export async function runScheduledWork(page: Page, awaited: Awaited): Promise<void> {
+  const refused = await page.request.post('/api/tick');
   expect(refused.status()).toBe(UNAUTHORIZED);
 
-  const accepted = await request.post(TICK, {
-    headers: { authorization: `Bearer ${TEST_CRON_SECRET}` },
+  await tickUntil(page.request, {
+    name: `The calculation of the profile of ${awaited.eventType}`,
+    isDone: async () => isCalculated(page, awaited),
   });
-  expect(accepted.status()).toBe(ACCEPTED);
 }
