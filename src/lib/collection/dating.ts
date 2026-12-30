@@ -11,6 +11,8 @@ import {
   toEpochMs,
 } from '@/lib/time';
 
+import { isStorableLink } from './item-limits';
+
 import type { ArticleRow, PressSourceRow } from './types';
 import type { FeedItem } from '@/lib/press-feeds';
 import type { EpochMs, IsoDate, ParsedTimestamp } from '@/lib/time';
@@ -86,20 +88,21 @@ function supportedLanguage(tag: string): Language | undefined {
 }
 
 /**
- * Checks a feed item before it is dated: an item without a link or a title is
- * `incomplete` (COL-18); otherwise its language is the one it declares, else its
- * source's (COL-17), and an item declared in a language other than English or French
- * is `unsupported_language`. Both refusals are counted, not stored. A tag counts by its
- * primary subtag (`en-US` is `en`), in any letter case; the three-letter codes `eng`
- * (English) and `fra` and `fre` (French) count as `en` and `fr`, and the language
- * returned, and later stored, is always `en` or `fr`. Nothing detects the language of the
- * text (CL-COL-11).
+ * Checks a feed item before it is dated: an item without a link or a title, or whose link
+ * is too long to be stored (`isStorableLink`, COL-28), is `incomplete` (COL-18); otherwise
+ * its language is the one it declares, else its source's (COL-17), and an item declared in
+ * a language other than English or French is `unsupported_language`. Both refusals are
+ * counted, not stored. A tag counts by its primary subtag (`en-US` is `en`), in any letter
+ * case; the three-letter codes `eng` (English) and `fra` and `fre` (French) count as `en`
+ * and `fr`, and the language returned, and later stored, is always `en` or `fr`. Nothing
+ * detects the language of the text (CL-COL-11).
  */
 export function checkItem(
   item: Pick<FeedItem, 'link' | 'title' | 'language'>,
   sourceLanguage: Language,
 ): ItemCheck {
-  if (isBlank(item.link) || isBlank(item.title)) {
+  const { link, title } = item;
+  if (link === null || isBlank(link) || isBlank(title) || !isStorableLink(link)) {
     return { ok: false, error: { kind: 'incomplete' } };
   }
   if (item.language === null || item.language.trim() === '') {

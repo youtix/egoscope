@@ -61,6 +61,28 @@ function pendingForAPlayer(tx: Transaction): SQL {
   );
 }
 
+// The identifiers that the erasers work through at once: one statement binds at most 65,535
+// parameters, and the digests of a batch are never more than its identifiers.
+const ARTICLES_PER_DELETE = 1000;
+
+/** Erases one batch of `eraseArticles`: the articles, the traces of their links, their mentions. */
+async function eraseBatch(
+  tx: Transaction,
+  articleIds: readonly number[],
+  withoutRoles: readonly SQL[],
+): Promise<readonly number[]> {
+  const erased = await tx
+    .delete(articles)
+    .where(and(inArray(articles.id, [...articleIds]), ...withoutRoles))
+    .returning({ id: articles.id, link: articles.link });
+  const digests = erased.map(({ link }) => linkDigest(link));
+  await tx.delete(dedupTraces).where(inArray(dedupTraces.linkSha256, digests));
+  for (const { id } of erased) {
+    await eraseDetailsAbout(tx, { lot2Object: { kind: 'article', id } });
+  }
+  return erased.map(({ id }) => id);
+}
+
 /**
  * Deletes, among `articleIds`, every article that has none of the `roles`, at once and
  * with no record: its sightings, parts, results and facts go by cascade, a deduplication
@@ -73,16 +95,12 @@ async function eraseArticles(
   roles: readonly SQL[],
 ): Promise<readonly number[]> {
   const withoutRoles = roles.map((role) => not(role));
-  const erased = await tx
-    .delete(articles)
-    .where(and(inArray(articles.id, [...articleIds]), ...withoutRoles))
-    .returning({ id: articles.id, link: articles.link });
-  const digests = erased.map(({ link }) => linkDigest(link));
-  await tx.delete(dedupTraces).where(inArray(dedupTraces.linkSha256, digests));
-  for (const { id } of erased) {
-    await eraseDetailsAbout(tx, { lot2Object: { kind: 'article', id } });
+  const erased: number[] = [];
+  for (let start = 0; start < articleIds.length; start += ARTICLES_PER_DELETE) {
+    const batch = articleIds.slice(start, start + ARTICLES_PER_DELETE);
+    erased.push(...(await eraseBatch(tx, batch, withoutRoles)));
   }
-  return erased.map(({ id }) => id);
+  return erased;
 }
 
 /**

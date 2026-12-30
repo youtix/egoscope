@@ -9,6 +9,7 @@ import { cleanLink } from '@/lib/stats-engine';
 import { userDay } from '@/lib/time';
 
 import { plainExcerpt, titleKey } from './item-forms';
+import { storableIdentifier, storableOutlet, storableTitleKey } from './item-limits';
 
 import type { Language, RetainedInstant } from './dating';
 import type { PressSourceRow } from './types';
@@ -20,7 +21,8 @@ import type { EpochMs } from '@/lib/time';
  * A feed item that passed the checks of COL-17 and COL-18 and was dated (COL-19 to
  * COL-22): its feed identifier, trimmed, and origin outlet as the feed gives them, its
  * link and title as published, its excerpt with the feed's markup, its language, and its
- * retained instant with its precision.
+ * retained instant with its precision. Its link is one that can be stored (`checkItem`);
+ * an identifier or an origin outlet may still be too long to be (`recordItem`).
  */
 export type CollectedItem = Readonly<{
   identifier: string | null;
@@ -53,11 +55,13 @@ export type ItemOutcome =
 const HOUR_MS = 3_600_000;
 
 /**
- * An item as deduplication compares it: its link cleaned (COL-28), its outlet (COL-06)
- * and its title key (COL-30), with the item and the read that found it.
+ * An item as deduplication compares and stores it: its link cleaned (COL-28), its feed
+ * identifier, its outlet (COL-06) and its title key (COL-30), each as its index can hold
+ * it, with the item and the read that found it.
  */
 type Candidate = Readonly<{
   link: string;
+  identifier: string | null;
   outletName: string;
   key: string;
   item: CollectedItem;
@@ -84,9 +88,9 @@ async function articleWithLink(tx: Transaction, { link }: Candidate): Promise<nu
  */
 async function articleWithIdentifier(
   tx: Transaction,
-  { item, read }: Candidate,
+  { identifier, read }: Candidate,
 ): Promise<number | undefined> {
-  if (item.identifier === null) {
+  if (identifier === null) {
     return undefined;
   }
   const [row] = await tx
@@ -95,7 +99,7 @@ async function articleWithIdentifier(
     .where(
       and(
         eq(articleSightings.pressSourceId, read.source.id),
-        eq(articleSightings.feedItemId, item.identifier),
+        eq(articleSightings.feedItemId, identifier),
       ),
     );
   return row?.id;
@@ -152,14 +156,14 @@ async function isTraced(tx: Transaction, { link }: Candidate): Promise<boolean> 
 async function addSighting(
   tx: Transaction,
   articleId: number,
-  { item, read }: Candidate,
+  { identifier, read }: Candidate,
 ): Promise<void> {
   await tx
     .insert(articleSightings)
     .values({
       articleId,
       pressSourceId: read.source.id,
-      feedItemId: item.identifier,
+      feedItemId: identifier,
       firstSeenAt: new Date(read.collectedAt),
     })
     .onConflictDoNothing();
@@ -228,7 +232,10 @@ async function storeArticle(tx: Transaction, candidate: Candidate): Promise<numb
  * new article to analyze, reduced to the COL-25 minimum, with its origin outlet when the
  * feed names one, else its source's name (COL-06), its first sighting and its source's
  * daily counts (CL-COL-21). Distinct articles about one fact all stay (COL-32), and
- * nothing beyond the feed is read (COL-26).
+ * nothing beyond the feed is read (COL-26). An identifier, an origin outlet or a title key
+ * too long for its index (`item-limits.ts`) is taken as none: the item has no identifier
+ * (CL-COL-01), its source's name is its outlet (COL-06), and it is never known by its
+ * title (CL-COL-25).
  */
 export async function recordItem(
   tx: Transaction,
@@ -237,8 +244,9 @@ export async function recordItem(
 ): Promise<ItemOutcome> {
   const candidate: Candidate = {
     link: cleanLink(item.link),
-    outletName: item.originOutlet ?? read.source.outletName,
-    key: titleKey(item.title),
+    identifier: storableIdentifier(item.identifier),
+    outletName: storableOutlet(item.originOutlet) ?? read.source.outletName,
+    key: storableTitleKey(titleKey(item.title)),
     item,
     read,
   };
