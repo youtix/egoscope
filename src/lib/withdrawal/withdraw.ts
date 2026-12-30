@@ -102,7 +102,8 @@ const LOT2_TELEGRAM_DELETIONS: readonly TelegramDeletion[] = [
   // notifications
 ];
 
-const NOTHING_DELETED: SentMessagesDeleted = {
+/** What a Telegram step with no entry gives: no message read, none deleted (CL-TEL-09). */
+export const NOTHING_DELETED: SentMessagesDeleted = {
   sentMessageIds: [],
   outcome: { deletedCount: 0, refused: [], unreachable: [] },
 };
@@ -114,8 +115,8 @@ function reactionLists(): WithdrawalLists {
     : { eventErasers: [], telegramDeletions: [] };
 }
 
-/** `deleted` with the messages `sent` of one more entry and the outcome of their deletion. */
-function addDeleted(
+/** `deleted` with the messages `sent` of one more entry and the outcome of their deletion (CL-TEL-09). */
+export function addDeleted(
   deleted: SentMessagesDeleted,
   sent: readonly SentMessage[],
   outcome: DeletionOutcome,
