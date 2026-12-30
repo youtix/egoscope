@@ -92,6 +92,8 @@ const LATER = toEpochMs(T + 3_600_000);
 const INITIAL = 'violet-ridge-lantern';
 // A direct connection string to a port where nothing listens, with a password of its own.
 const REFUSED_URL = 'postgresql://app:hunter2-value@127.0.0.1:2/egoscope?sslmode=verify-full';
+// The connection strings of a target at that port.
+const REFUSED_TARGET = { DATABASE_URL: REFUSED_URL, DATABASE_URL_UNPOOLED: REFUSED_URL };
 const NOT_CONFIGURED = { ok: false, error: { kind: 'database-not-configured' } } as const;
 // A backup of the storage, its size limit, and the bounds of the calls to it.
 const NAME = 'egoscope-backup-20261201T090000Z-manual.bin';
@@ -179,11 +181,7 @@ function printed() {
 const refusalOf = (line: string) => [1, { info: [], error: [`✖ restore: ${line}`] }];
 
 /** What the command restores from `source`, a full export, with `steps`. */
-const restoring = (source: Source, steps: RestoreSteps = stepsOf(null)) => ({
-  source,
-  key: null,
-  steps,
-});
+const restoring = (source: Source, steps = stepsOf(null)) => ({ source, key: null, steps });
 
 /** A target that holds an account already, as the current database of an installation does. */
 async function withAccount(db: Database): Promise<Database> {
@@ -215,12 +213,7 @@ const ledgerOf = async (db: Database) => ({
  */
 function commandInto(target: Database, variables: Readonly<Record<string, string>> = {}): void {
   vi.mocked(readServerEnv).mockReturnValue(
-    parseServerEnv({
-      ...process.env,
-      DATABASE_URL: REFUSED_URL,
-      DATABASE_URL_UNPOOLED: REFUSED_URL,
-      ...variables,
-    }),
+    parseServerEnv({ ...process.env, ...REFUSED_TARGET, ...variables }),
   );
   harness.getDirectDb.mockResolvedValue({ ok: true, db: target });
   harness.getPreviousDirectDb.mockResolvedValue(NOT_CONFIGURED);
@@ -292,14 +285,27 @@ describe('the restore command', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
+  it('[TRV-53] [CL-TRV-06] refuses to run without FINGERPRINT_KEY, which the withdrawal ledger needs, and leaves a new target empty', async () => {
+    const source = await freshDatabase();
+    await insertPlayer(source);
+    const file = fileOf(await exported(source));
+    await commandIntoNew({ INITIAL_PASSWORD: INITIAL, FINGERPRINT_KEY: '' });
+    const output = printed();
+
+    const status = await main([file]);
+
+    expect([status, output()]).toStrictEqual(
+      refusalOf(
+        'FINGERPRINT_KEY is not set: set it to the value that the installation uses, by which the restore finds what the withdrawal ledger says to erase again. Nothing was restored.',
+      ),
+    );
+    expect(harness.migrateDatabase).not.toHaveBeenCalled();
+  });
+
   it('[TRV-53] [TRV-64] stops on a target it cannot reach, and never names its host nor its password', async () => {
     const file = fileOf(await exported(await freshDatabase()));
 
-    const { status, lines } = run([file], {
-      INITIAL_PASSWORD: INITIAL,
-      DATABASE_URL: REFUSED_URL,
-      DATABASE_URL_UNPOOLED: REFUSED_URL,
-    });
+    const { status, lines } = run([file], { INITIAL_PASSWORD: INITIAL, ...REFUSED_TARGET });
 
     expect(status).toBe(1);
     expect(lines).toContain(

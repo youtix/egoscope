@@ -129,12 +129,8 @@ async function followed(
 
 /** Records the fingerprint of a withdrawn media storm of `player` on the day `day`. */
 async function fingerprint(db: Database, player: PlayerRow, day: string): Promise<void> {
-  const reference = toIsoDate(day);
-  await insertWithdrawalFingerprint(db, {
-    playerId: player.id,
-    eventTypeId: MEDIA_STORM,
-    reference,
-  });
+  const withdrawn = { playerId: player.id, eventTypeId: MEDIA_STORM, reference: toIsoDate(day) };
+  await insertWithdrawalFingerprint(db, withdrawn);
 }
 
 /** The entries of the withdrawal ledger, with their instants. */
@@ -246,6 +242,10 @@ const RULE: readonly (readonly [string, RuleCase])[] = [
   [
     'leaves alone the events a day beyond the window on either side',
     { days: ['2024-01-12', '2024-01-18'], withdrawn: [], listed: [] },
+  ],
+  [
+    'lists an event within the window that the restore loaded, wider than the default',
+    { gap: 5, days: ['2024-01-19', '2024-01-21'], withdrawn: [], listed: [0] },
   ],
   [
     'withdraws the one event on that day with the window at 0',

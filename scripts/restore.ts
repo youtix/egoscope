@@ -22,6 +22,9 @@
  * - DATABASE_URL and DATABASE_URL_UNPOOLED: the pooled and the direct connection strings of
  *   the target, as the deployment configuration holds them. Without both, the application
  *   would take a database in memory, so the command refuses and restores nothing.
+ * - FINGERPRINT_KEY: the value that the installation uses, by which the restore finds the
+ *   players and the events of the file that the withdrawal ledger says to erase again. Without
+ *   it, the command refuses and restores nothing; under another value it finds none of them.
  * - BACKUP_ENCRYPTION_KEY: the key the backup was made with, read from the environment and
  *   never asked for nor printed; a backup made under an earlier key is restored by running
  *   the command with that key. A full export needs no key.
@@ -66,6 +69,9 @@ const USAGE =
   'Usage: bun --no-env-file --tsconfig-override=tsconfig.commands.json scripts/restore.ts <file> | --backup <name>';
 // How long the download of a backup may take.
 const DOWNLOAD_MS = 600_000;
+/** What the command says without the key of the withdrawal ledger. */
+const NO_LEDGER_KEY =
+  '✖ restore: FINGERPRINT_KEY is not set: set it to the value that the installation uses, by which the restore finds what the withdrawal ledger says to erase again. Nothing was restored.';
 
 /** Where the file comes from: a local path, or the name of a backup in the backup storage. */
 export type Source =
@@ -202,7 +208,11 @@ export async function restoreFrom(target: Database, restoring: Restoring): Promi
 /** What the command restores and into which database, in the structure of this version. */
 type Prepared = Readonly<{ source: Source; key: Secret | null; target: Database }>;
 
-/** The source, the backup key and the target of the command, or what the command says instead. */
+/**
+ * The source, the backup key and the target of the command, or what the command says instead.
+ * It refuses a missing FINGERPRINT_KEY before it opens the target, which it would migrate when
+ * empty: every restore of a player reads the ledger under that key (CL-TRV-06).
+ */
 async function prepared(args: readonly string[]): Promise<Result<Prepared, string>> {
   const source = sourceOf(args);
   if (source === null) {
@@ -211,6 +221,9 @@ async function prepared(args: readonly string[]): Promise<Result<Prepared, strin
   const env = readServerEnv();
   if (!env.ok) {
     return err(`✖ restore: the server environment is invalid: ${env.error.variables.join(', ')}.`);
+  }
+  if (env.env.FINGERPRINT_KEY === undefined) {
+    return err(NO_LEDGER_KEY);
   }
   const target = await targetOf(env.env);
   return target.ok
