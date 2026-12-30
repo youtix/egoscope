@@ -31,7 +31,8 @@ export type Honesty = Readonly<{
       | 'belowThreshold'
       | 'historicalCases'
       | 'trackedCases'
-      | 'splits',
+      | 'splits'
+      | 'summaries',
       number
     >
   >;
@@ -62,7 +63,8 @@ const NO_CONTROL_CASE = '0 cases with a gap';
 const CONTROL_VERDICT = /^The verdict would be .+\.$/u;
 const HISTORY = 'Verdict history';
 const TREND_OF_THE_TYPE = 'general trend of the type, does not describe this player';
-const OPEN_THE_PROFILE = 'Open the profile of ';
+const OPEN_THE_PROFILE = /^Open the profile of /u;
+const OPEN_THE_CASE = /^Open the case$/u;
 
 // How much of a long block a problem quotes.
 const QUOTED_CHARACTERS = 300;
@@ -110,6 +112,15 @@ const placesIn = (shown: Shown, around: readonly Shown[] = []): readonly Place[]
 /** The elements of `area` that hold a text and no element. */
 const leavesIn = (area: Shown): readonly Place[] =>
   placesIn(area).filter(({ shown }) => childrenOf(shown).length === 0);
+
+/**
+ * The items of a list that hold a link whose text is what `name` asks. The link may hold its
+ * text in an element of its own, as a `LinkButton` does, or directly, as a `TextLink` does.
+ */
+const itemsWithLink = (area: Shown, name: RegExp): readonly Shown[] =>
+  placesIn(area)
+    .filter(({ shown }) => shown.tag === 'a' && name.test(textOf(shown)))
+    .flatMap(({ around }) => around.find(({ tag }) => tag === 'li') ?? []);
 
 const quote = (shown: Shown): string => textOf(shown).slice(0, QUOTED_CHARACTERS);
 
@@ -227,13 +238,10 @@ function checkBelowThreshold(main: Shown): Check {
  * its origin (IHM-17, CL-IHM-21).
  */
 function casesOf(main: Shown): readonly Shown[] {
-  const rows = leavesIn(main)
-    .filter(({ shown }) => shown.tag === 'a' && textOf(shown) === 'Open the case')
-    .flatMap(({ around }) => around.find(({ tag }) => tag === 'li') ?? []);
   const pages = placesIn(main)
     .map(({ shown }) => shown)
     .filter(({ tag, label }) => tag === 'section' && label === 'Case');
-  return [...rows, ...pages];
+  return [...itemsWithLink(main, OPEN_THE_CASE), ...pages];
 }
 
 const originsOf = (shown: Shown): readonly string[] =>
@@ -290,10 +298,7 @@ function summariesOf(main: Shown): readonly Shown[] {
   const title = placesIn(main).find(({ shown }) => shown.tag === 'h1');
   switch (title === undefined ? '' : textOf(title.shown)) {
     case 'Player page': {
-      return leavesIn(main)
-        .filter(({ shown }) => shown.tag === 'a' && textOf(shown).startsWith(OPEN_THE_PROFILE))
-        .flatMap(({ around }) => around.find(({ tag }) => tag === 'li') ?? [])
-        .map((line) => withoutTrendBoxes(line));
+      return itemsWithLink(main, OPEN_THE_PROFILE).map((line) => withoutTrendBoxes(line));
     }
     case 'Profile detail': {
       return [withoutTrendBoxes(main)];
@@ -351,10 +356,11 @@ export async function readHonesty(page: Page): Promise<Honesty> {
   const belowThreshold = checkBelowThreshold(main);
   const cases = checkCases(main);
   const splits = checkSplits(main);
-  const checks = [meanGaps, controlGaps, verdicts, belowThreshold, cases, splits];
+  const summaries = checkSummaries(main);
+  const checks = [meanGaps, controlGaps, verdicts, belowThreshold, cases, splits, summaries];
   const origins = casesOf(main).flatMap((shown) => originsOf(shown));
   return {
-    problems: [...checks, checkSummaries(main)].flatMap(({ problems }) => problems),
+    problems: checks.flatMap(({ problems }) => problems),
     met: {
       meanGaps: meanGaps.met,
       controlGaps: controlGaps.met,
@@ -363,6 +369,7 @@ export async function readHonesty(page: Page): Promise<Honesty> {
       historicalCases: origins.filter((origin) => origin === 'Historical').length,
       trackedCases: origins.filter((origin) => origin === 'Tracked').length,
       splits: splits.met,
+      summaries: summaries.met,
     },
   };
 }

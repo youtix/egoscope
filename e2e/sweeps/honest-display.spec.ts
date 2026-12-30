@@ -95,7 +95,11 @@ const RANGE = '<p><span>Range</span> <span>from +0.09 to +1.51</span></p>';
 const COUNT = '<p>7 valid cases</p>';
 const CONFIDENCE = '<p><span>Profile confidence</span> <span>Medium</span></p>';
 const OPEN_THE_CASE = '<a href="/cases/7">Open the case</a>';
-const OPEN_THE_PROFILE = '<a href="/players/1/profiles/2">Open the profile of Media storm</a>';
+// A LinkButton holds its label in an element of its own, a TextLink holds it directly.
+const OPEN_THE_CASE_BUTTON = '<a href="/cases/8"><span>Open the case</span></a>';
+const OPEN_THE_PROFILE =
+  '<a href="/players/1/profiles/2"><span>Open the profile of Media storm</span></a>';
+const SPLIT = '<p>7 valid cases: 7 historical</p>';
 const PLAYER_PAGE = '<h1>Player page</h1>';
 
 // Each wrong document, and exactly what the checks say of it.
@@ -119,6 +123,16 @@ const WRONG_DOCUMENTS = [
     ),
     problem:
       'A control gap without its range: +0.55 8 cases with a gap The verdict would be inconclusive.',
+  },
+  {
+    title: '[IHM-45] names a control gap without its number of cases',
+    main: facts('Including excluded cases', `<span>+0.55</span> ${RANGE}`),
+    problem: 'A control gap without its number of cases: +0.55 Range from +0.09 to +1.51',
+  },
+  {
+    title: '[IHM-45] names a control that has no gap and does not say that no case has one',
+    main: facts('Including excluded cases', '<span>The verdict would be inconclusive.</span>'),
+    problem: 'A control without its cases: The verdict would be inconclusive.',
   },
   {
     title: '[VUE-05] names a verdict without its profile confidence',
@@ -163,6 +177,12 @@ const WRONG_DOCUMENTS = [
       'A summary with 0 splits by origin: Verdict possible, increase Profile confidence Medium 7 valid cases Open the profile of Media storm',
   },
   {
+    title: '[IHM-46] [CL-IHM-24] names a profile with two splits',
+    main: `${PLAYER_PAGE}<ul><li>${SPLIT}${SPLIT}${OPEN_THE_PROFILE}</li></ul>`,
+    problem:
+      'A summary with 2 splits by origin: 7 valid cases: 7 historical 7 valid cases: 7 historical Open the profile of Media storm',
+  },
+  {
     title: '[IHM-46] [CL-IHM-24] names a profile whose split counts other cases than its verdict',
     main: `${PLAYER_PAGE}<ul><li>${verdict(CONFIDENCE, COUNT)}<p>6 valid cases: 6 historical</p>${OPEN_THE_PROFILE}</li></ul>`,
     problem: 'A split of 6 valid cases beside "7 valid cases"',
@@ -182,7 +202,7 @@ const RIGHT_DOCUMENT = [
     'Including excluded cases',
     '<span>+0.55</span> <span><span>Range</span> <span>from −0.10 to +1.20</span></span> <span>8 cases with a gap</span> <span>The verdict would be inconclusive.</span>',
   ),
-  `<ol><li>${facts('Origin', 'Historical')}${OPEN_THE_CASE}</li><li>${facts('Origin', 'Tracked')}${OPEN_THE_CASE}</li></ol>`,
+  `<ol><li>${facts('Origin', 'Historical')}${OPEN_THE_CASE}</li><li>${facts('Origin', 'Tracked')}${OPEN_THE_CASE_BUTTON}</li></ol>`,
   `<h2 id="history">Verdict history</h2><ol aria-labelledby="history"><li>${facts('Verdict', '<span>Before</span> <span>possible, increase</span>')}</li></ol>`,
 ].join('');
 
@@ -222,6 +242,7 @@ test.describe('the checks of the honest display', () => {
         historicalCases: 1,
         trackedCases: 1,
         splits: 1,
+        summaries: 1,
       },
     });
   });
@@ -259,7 +280,24 @@ test.describe('the figures of the Lot 1 routes', () => {
 
 // Without these, a sweep that finds nothing to judge would pass.
 test.describe('what the checks meet', () => {
-  test('[IHM-45] [VUE-05] [IHM-46] meets a mean gap, a verdict, a historical case and a split on a profile and on a general trend', async ({
+  test('[IHM-45] [VUE-05] [IHM-46] [CL-IHM-24] meets the mean gap, the verdict and the summary with its split of a player page', async ({
+    page,
+    instance,
+  }) => {
+    const { player } = await instance.seed('own-player-with-cases');
+    await visit(page, instance.seed, {
+      name: 'player',
+      heading: 'Player page',
+      address: `/players/${player.id}`,
+    });
+
+    expect(await readHonesty(page)).toMatchObject({
+      problems: [],
+      met: { meanGaps: 1, verdicts: 1, splits: 1, summaries: 1 },
+    });
+  });
+
+  test('[IHM-45] [VUE-05] [IHM-46] [CL-IHM-24] meets a mean gap, a verdict, a historical case and a summary with its split on a profile and on a general trend', async ({
     page,
     instance,
   }) => {
@@ -270,7 +308,14 @@ test.describe('what the checks meet', () => {
       address: `/types/${eventType.id}/trend`,
     };
     // The five valid cases of the instance, alone in their type.
-    const figures = { meanGaps: 1, verdicts: 1, historicalCases: 5, trackedCases: 0, splits: 1 };
+    const figures = {
+      meanGaps: 1,
+      verdicts: 1,
+      historicalCases: 5,
+      trackedCases: 0,
+      splits: 1,
+      summaries: 1,
+    };
 
     await visit(page, instance.seed, trend);
     expect(await readHonesty(page)).toMatchObject({ problems: [], met: figures });
@@ -283,14 +328,22 @@ test.describe('what the checks meet', () => {
     });
   });
 
-  test('[IHM-46] meets a tracked case on the birthday profile of a player', async ({
+  test('[IHM-46] meets a tracked case on the birthday profile of a player and on its own page', async ({
     page,
     instance,
   }) => {
-    const { player } = await instance.seed('own-player-to-delete');
-    await visit(page, instance.seed, profileRoute(player.id, 'birthday'));
+    const { player, trackedCase } = await instance.seed('own-player-to-delete');
+    const tracked = { problems: [], met: { historicalCases: 0, trackedCases: 1 } };
 
-    expect(await readHonesty(page)).toMatchObject({ problems: [], met: { trackedCases: 1 } });
+    await visit(page, instance.seed, profileRoute(player.id, 'birthday'));
+    expect(await readHonesty(page)).toMatchObject(tracked);
+
+    await visit(page, instance.seed, {
+      name: 'case',
+      heading: 'Case detail',
+      address: `/cases/${String(trackedCase.id)}`,
+    });
+    expect(await readHonesty(page)).toMatchObject(tracked);
   });
 
   test('[SEN-31] [CL-SEN-15] meets a profile below the threshold, with 0 valid cases and no mean gap of its own', async ({
@@ -361,6 +414,10 @@ test.describe('the way from a gap to its sources', () => {
       .filter({ has: page.getByRole('heading', { name: player.name, exact: true }) })
       .filter({ hasText: eventType.name });
     await expect(line.getByText('possible, increase', { exact: true })).toBeVisible();
+    // The one profile of this player, whatever the other tests seeded.
+    await expect
+      .poll(async () => readHonesty(page), 'The list of the profiles of the player')
+      .toMatchObject({ problems: [], met: { verdicts: 1 } });
 
     await line.getByRole('link', { name: `Open the profile of ${eventType.name}` }).click();
 
@@ -388,7 +445,7 @@ test.describe('the way from a gap to its sources', () => {
     await expectFact(
       page,
       'Sources',
-      /^Derived from the calendar .*\b2026\b.* \d{1,2}:\d{2}.* at \S.* His recorded birthday: 26 October$/u,
+      /^Derived from the calendar .*\b2026\b.* \d{1,2}:\d{2}.* Redstone Comets at Harbor City Herons His recorded birthday: 26 October$/u,
     );
     const [game = ''] = await valuesOf(page, 'Sources');
 
