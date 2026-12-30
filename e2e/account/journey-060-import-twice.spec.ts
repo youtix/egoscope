@@ -3,7 +3,7 @@
 // because a declined event raises the withdrawn-events counter of the whole installation, and
 // every device then drops a draft typed before the rise and sent after it (CL-DSN-22): on the
 // shared server it would empty the paste area of another journey. The counter only grows, and
-// nothing puts it back; no journey reads its value.
+// nothing puts it back: a journey that reads it compares with a value that it read first.
 //
 // The server's clock stands in 2030 while the device dates its drafts with the real date, so
 // nothing here reads a time.
