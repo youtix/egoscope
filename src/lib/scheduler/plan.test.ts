@@ -1,6 +1,6 @@
 import { gt } from 'drizzle-orm';
 import fc from 'fast-check';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, parameterOverrides, taskRuns } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
@@ -12,7 +12,7 @@ import {
   userDay,
 } from '@/lib/time';
 
-import type { ScheduledTask, TaskSchedule, Weekday } from './types';
+import type { ScheduledTask, TaskProbe, TaskSchedule, Weekday } from './types';
 import type { Database } from '@/lib/db';
 import type { EpochMs } from '@/lib/time';
 
@@ -65,6 +65,13 @@ const task = (key: ScheduledTask['key'], schedules: readonly TaskSchedule[]): Sc
   key,
   schedules,
   run: answer({ kind: 'done', result: 'succeeded' }),
+});
+
+/** A probe of a task's own, of Telegram's updates, whose state is read by `state`. */
+const probing = (state: TaskProbe['state']): TaskProbe => ({
+  kind: 'telegram-polling',
+  state,
+  call: answer({ found: true }),
 });
 
 type Timed = Readonly<{ weekday: Weekday; times: readonly string[] }>;
@@ -374,5 +381,80 @@ describe('the wake plan', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       task: 'statistics-update',
       dueAt: at,
     });
+  });
+
+  // The purge runs at 04:00 in Paris, 03:00 UTC, and ran on 25 November.
+  const dailyPurge = task('purge', [{ kind: 'daily', times: () => ['04:00'] }]);
+  const NEXT_PURGE = { task: 'purge', dueAt: utc(11, 26, 3) };
+
+  it('[TRV-25] plans the probe that a task declares of its own at once, with the state read at the instant of the plan, beside the unchanged entry of the task', async () => {
+    const { computeWakePlan } = await load();
+    await reset('Europe/Paris');
+    await insertSuccess('purge', utc(11, 25, 3));
+    const at = utc(11, 25, 12);
+    const askedAt: EpochMs[] = [];
+    const probe = probing(async (_db, asked) => {
+      await Promise.resolve();
+      askedAt.push(asked);
+      return { codeHash: 'c0de', offset: 12 };
+    });
+    expect(await computeWakePlan(db, [{ ...dailyPurge, probe }], at)).toStrictEqual({
+      computedAt: at,
+      entries: [NEXT_PURGE],
+      probes: [{ kind: 'telegram-polling', dueAt: at, state: { codeHash: 'c0de', offset: 12 } }],
+    });
+    expect(askedAt).toStrictEqual([at]);
+  });
+
+  it('[TRV-25] plans no probe for a task whose own probe has nothing to look for, and keeps its entry', async () => {
+    const { computeWakePlan } = await load();
+    await reset('Europe/Paris');
+    await insertSuccess('purge', utc(11, 25, 3));
+    const at = utc(11, 25, 12);
+    const registry = [{ ...dailyPurge, probe: probing(answer(null)) }];
+    expect(await computeWakePlan(db, registry, at)).toStrictEqual({
+      computedAt: at,
+      entries: [NEXT_PURGE],
+      probes: [],
+    });
+  });
+
+  it('[TRV-25] plans no probe for a task whose own probe throws, logs what it threw without its message, and keeps every entry and the probes of the other tasks', async () => {
+    const { computeWakePlan } = await load();
+    await reset('Europe/Paris');
+    await insertSuccess('purge', utc(11, 25, 3));
+    const lines: unknown[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => {
+      lines.push(JSON.parse(String(line)));
+    });
+    onTestFinished(() => {
+      errors.mockRestore();
+    });
+    const at = utc(11, 25, 12);
+    const failing = probing(async () => {
+      await Promise.resolve();
+      throw new TypeError('The link code c0de has no digest.');
+    });
+    const registry = [
+      { ...dailyPurge, probe: failing },
+      // A task that is never due, whose probe is planned all the same.
+      {
+        ...task('link-check', [{ kind: 'computed', nextDueAt: answer(null) }]),
+        probe: { ...probing(answer({ version: 'v1' })), kind: 'stats-source-refresh' },
+      },
+      task('recalculation', [{ kind: 'computed', nextDueAt: answer(utc(11, 25, 13)) }]),
+    ] as const;
+    expect(await computeWakePlan(db, registry, at)).toStrictEqual({
+      computedAt: at,
+      entries: [NEXT_PURGE, { task: 'recalculation', dueAt: utc(11, 25, 13) }],
+      probes: [{ kind: 'stats-source-refresh', dueAt: at, state: { version: 'v1' } }],
+    });
+    expect(lines).toStrictEqual([
+      {
+        level: 'error',
+        message: 'The state of a probe threw: its task has no probe in this plan.',
+        context: { task: 'purge', error: 'TypeError' },
+      },
+    ]);
   });
 });

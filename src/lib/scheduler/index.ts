@@ -19,6 +19,7 @@ export type {
   Registry,
   ScheduledTask,
   TaskContext,
+  TaskProbe,
   TaskRunResult,
   TaskRunTrigger,
   TaskSchedule,

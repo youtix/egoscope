@@ -10,7 +10,14 @@ import type { ChunkOutcome } from '@/lib/scheduler';
 import type { HandlerTable, TaskHandlers } from '@/lib/tasks';
 import type { EpochMs } from '@/lib/time';
 
-const { getDb } = vi.hoisted(() => ({ getDb: vi.fn() }));
+type AfterTask = Promise<unknown> | (() => unknown);
+
+const { after, getDb } = vi.hoisted(() => ({
+  after: vi.fn<(task: AfterTask) => void>(),
+  getDb: vi.fn(),
+}));
+// `after()` only works inside a Next.js request: here each tick runs the work it was given.
+vi.mock(import('next/server'), async (importOriginal) => ({ ...(await importOriginal()), after }));
 vi.mock(import('@/lib/db'), async (importOriginal) => ({ ...(await importOriginal()), getDb }));
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
@@ -81,11 +88,12 @@ const HANDLERS: HandlerTable = {
   'notification-dispatch': dueInstant,
 };
 
-// Every task of Lot 2 built: the ticks run the registry of these handlers, which the factory
-// reads when the test loads the tick, after this file has run.
+// The handlers of the ticks under test, which `tickThrough` sets.
+const served: { handlers: HandlerTable } = { handlers: HANDLERS };
+// Every task of Lot 2 built: the ticks run the registry of the handlers served.
 vi.mock(import('@/lib/tasks'), async (importOriginal) => {
   const tasks = await importOriginal();
-  return { ...tasks, registry: () => tasks.registry(2, HANDLERS) };
+  return { ...tasks, registry: () => tasks.registry(2, served.handlers) };
 });
 
 /** The Paris clock time of `instant` on that Monday, `HH:MM`. */
@@ -95,12 +103,22 @@ function clockTime(instant: number): string {
   return `${hours}:${String(minutes % MINUTES_PER_HOUR).padStart(2, '0')}`;
 }
 
+/** Runs the work that a tick left to `after()`, as the host does. */
+async function runAfterWork(): Promise<void> {
+  const work = [...after.mock.calls];
+  after.mockClear();
+  for (const [task] of work) {
+    await (typeof task === 'function' ? task() : task);
+  }
+}
+
 /**
  * Ticks at each of `ticks` on a server instance of its own, over the process's fake cache,
- * and gives when a tick opened the database, the runs, the missed runs that were journaled
+ * with the tasks of `handlers`, and gives when a tick opened the database, the runs, the missed runs that were journaled
  * and the "task not run" incidents.
  */
-async function tickThrough(ticks: readonly EpochMs[]) {
+async function tickThrough(ticks: readonly EpochMs[], handlers: HandlerTable = HANDLERS) {
+  served.handlers = handlers;
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_test');
@@ -121,6 +139,7 @@ async function tickThrough(ticks: readonly EpochMs[]) {
   for (const at of ticks) {
     clock.advance(at - clock.now());
     await continueTick('cloudflare', at);
+    await runAfterWork();
   }
   const runs = await db.select().from(taskRuns).orderBy(asc(taskRuns.id));
   const ranAt = new Map<string, string[]>();
@@ -139,6 +158,14 @@ async function tickThrough(ticks: readonly EpochMs[]) {
         startedAt,
         progressAt,
         finishedAt,
+      })),
+    onDemand: runs
+      .filter(({ trigger }) => trigger === 'on_demand')
+      .map(({ taskKey, startedAt, finishedAt, result }) => ({
+        taskKey,
+        startedAt,
+        finishedAt,
+        result,
       })),
     missed: await db.$count(journalEntries, eq(journalEntries.messageKey, 'task_run_missed')),
     incidents: await db.$count(incidents),
@@ -283,5 +310,62 @@ describe('a day of ticks', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       missed: 0,
       incidents: 0,
     });
+  });
+});
+
+describe("a task's own probe", { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
+  it('[TRV-25] [TRV-13] keeps the ticks off the database until it finds work, then runs its task on demand, once, in one pass, and is not made once its state is null', async () => {
+    // An update reaches Telegram at 00:10, while a link code is pending until a run reads it.
+    const updateAt = paris(0, 10);
+    const state = { codeHash: 'c0de', offset: 12 };
+    let isPending = true;
+    const passes: string[] = [];
+    const calls: unknown[] = [];
+    const handlers: HandlerTable = {
+      ...HANDLERS,
+      'notification-dispatch': {
+        ...dueInstant,
+        run: async (context) => {
+          isPending &&= context.now < updateAt;
+          return succeed();
+        },
+        probe: {
+          kind: 'telegram-polling',
+          state: async (_db, at) => {
+            await Promise.resolve();
+            passes.push(clockTime(at));
+            return isPending ? state : null;
+          },
+          call: async (probe, at) => {
+            await Promise.resolve();
+            calls.push({ probe, at: clockTime(at) });
+            return at >= updateAt ? { found: true } : { found: false, next: probe };
+          },
+        },
+      },
+    };
+
+    const ticks = await tickThrough([paris(0), paris(0, 5), updateAt, paris(0, 15)], handlers);
+
+    const probe = { kind: 'telegram-polling', dueAt: paris(0), state };
+    expect(calls).toStrictEqual([
+      { probe, at: '00:05' },
+      { probe, at: '00:10' },
+    ]);
+    expect(ticks.opened).toStrictEqual(['00:00', '00:10']);
+    // The state is read once a pass: the tick that found the update opened one pass alone.
+    expect(passes).toStrictEqual(['00:00', '00:10']);
+    expect(ticks.ranAt).toStrictEqual([
+      ['00:00 succeeded', LOT_2_TIMED_AND_CHAINED],
+      ['00:10 succeeded', ['notification-dispatch']],
+    ]);
+    expect(ticks.onDemand).toStrictEqual([
+      {
+        taskKey: 'notification-dispatch',
+        startedAt: new Date(updateAt),
+        finishedAt: new Date(updateAt),
+        result: 'succeeded',
+      },
+    ]);
   });
 });
