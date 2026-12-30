@@ -50,11 +50,11 @@ async function accessibilityViolations(): Promise<readonly string[]> {
 describe('InstallationGuides', () => {
   it.each<readonly [InstallBrowser, string]>([
     ['ios-safari', 'iPhone and iPad, Safari (your browser)'],
-    ['ios-other', 'iPhone and iPad, Chrome, Firefox and Edge (your browser)'],
+    ['ios-other', 'iPhone and iPad, Chrome, Firefox and Microsoft Edge (your browser)'],
     ['android-chrome', 'Android, Chrome (your browser)'],
     ['samsung-internet', 'Android, Samsung Internet (your browser)'],
     ['desktop-chrome', 'Computer, Chrome (your browser)'],
-    ['desktop-edge', 'Computer, Edge (your browser)'],
+    ['desktop-edge', 'Computer, Microsoft Edge (your browser)'],
   ])(
     '[IHM-02] puts the steps of %s first, open and marked as the current browser',
     (current, first) => {
@@ -74,11 +74,11 @@ describe('InstallationGuides', () => {
 
     expect(listing()).toStrictEqual([
       ['iPhone and iPad, Safari', false],
-      ['iPhone and iPad, Chrome, Firefox and Edge', false],
+      ['iPhone and iPad, Chrome, Firefox and Microsoft Edge', false],
       ['Android, Chrome', false],
       ['Android, Samsung Internet', false],
       ['Computer, Chrome', false],
-      ['Computer, Edge', false],
+      ['Computer, Microsoft Edge', false],
     ]);
   });
 
@@ -113,7 +113,7 @@ describe('InstallationGuides', () => {
       'Click the install icon at the right end of the address bar, or open the menu and choose "Install Egoscope".',
       'Confirm with "Install".',
     ]);
-    expect(stepsOf('Computer, Edge')).toStrictEqual([
+    expect(stepsOf('Computer, Microsoft Edge')).toStrictEqual([
       'Click the app icon at the right end of the address bar, or open the menu and choose "Apps", then "Install this site as an app".',
       'Confirm with "Install".',
     ]);
@@ -137,6 +137,19 @@ describe('InstallationGuides', () => {
       ['Computer, Chrome (your browser)', true],
       ['Android, Samsung Internet', true],
     ]);
+  });
+
+  it('[VUE-02] [IHM-50] names every browser and writes every step without a betting word', () => {
+    render(<InstallationGuides current={null} />);
+
+    // One text at a time: the joined text of the screen glues a name to its first step.
+    const texts = listing().flatMap(([name]) => [name, ...stepsOf(name)]);
+
+    // The six names and their fifteen steps.
+    expect(texts).toHaveLength(21);
+    for (const text of texts) {
+      assertNoBettingWords(text);
+    }
   });
 
   it('[IHM-61] passes the accessibility rules, says no betting word, with and without a current browser', async () => {
