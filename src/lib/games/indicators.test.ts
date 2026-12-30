@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -38,8 +38,14 @@ const UNREAD_DAY = toEpochMs(Date.UTC(2027, 11, 1, 12));
 // The first season the invented league covers, and the chosen source's (CL-STA-12).
 const FIRST_COVERED = '2024-25';
 const OLDEST_SEASON = '1993-94';
+// A day before the first game of 2025-26, whose ten games of team 4 are all final at `START`.
+const BEFORE_SEASON = Date.UTC(2025, 9, 1);
 const P03 = leaguePlayerId('p03');
 const P07 = leaguePlayerId('p07');
+const P10 = leaguePlayerId('p10');
+// What a refresh answers when it writes the row of p03 alone, and when it writes none.
+const P03_ALONE = { refreshed: [P03], seasonNotRead: [] };
+const NO_ROW = { refreshed: [], seasonNotRead: [] };
 // The two locking reads of the derivations, as the database receives them (CL-JOU-11).
 const PLAYERS_LOCK = 'select "id" from "followed_players" for key share skip locked';
 const MAPPINGS_READ =
@@ -72,15 +78,14 @@ type PlayerLine = Readonly<{
   gameId: number;
   overtimeCount: number | null;
   sourceGameRef: string;
-  at: Date;
 }>;
 
-/** The line of the game with one overtime, and the line of the latest of his other games. */
+const idsOf = (lines: readonly PlayerLine[]) => lines.map(({ id }) => id);
+
+/** The line of the game with one overtime, and the line of the latest other game, of `lines` by start. */
 function overtimeLineAndLatest(lines: readonly PlayerLine[]): readonly [PlayerLine, PlayerLine] {
   const overtime = lines.find(({ sourceGameRef }) => sourceGameRef === '2025-26:r02:h2');
-  const [latest] = lines
-    .filter(({ gameId }) => gameId !== overtime?.gameId)
-    .toSorted((left, right) => right.at.getTime() - left.at.getTime());
+  const latest = lines.findLast(({ gameId }) => gameId !== overtime?.gameId);
   if (overtime === undefined || latest === undefined) {
     throw new Error('the invented player lacks the lines that the probe keeps');
   }
@@ -111,24 +116,28 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     return db.transaction(async (tx) => refreshIndicators(tx, { now, firstCoveredSeason }));
   }
 
-  async function stored() {
+  async function stored(playerId = P03) {
     const [row] = await db
       .select()
       .from(playerIndicators)
-      .where(eq(playerIndicators.playerId, P03));
+      .where(eq(playerIndicators.playerId, playerId));
     return row;
   }
 
-  /** Lists p03 in the directory of `season`, whose box scores were read at `readAt`. */
-  async function listIn(season: string, readAt: number): Promise<void> {
+  /** Lists `sourcePlayerRef`, p03 or their namesake p02, in the directory of `season`. */
+  async function listInDirectory(sourcePlayerRef: 'p02' | 'p03', season: string): Promise<void> {
     await db.insert(playerDirectoryEntries).values({
       statsSource: STATS_SOURCE,
       season,
-      sourcePlayerRef: 'p03',
+      sourcePlayerRef,
       displayName: 'Dario Castell',
       searchNames: ['dario castell'],
-      fetchedAt: new Date(readAt),
+      fetchedAt: new Date(START),
     });
+  }
+
+  /** Says that the box scores of `season` were read at `readAt`. */
+  async function boxScoresReadAt(season: string, readAt: number): Promise<void> {
     await db.insert(statsSourceVersions).values({
       statsSource: STATS_SOURCE,
       resource: 'season_box_scores',
@@ -137,12 +146,46 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     });
   }
 
+  /** Lists p03 in the directory of `season`, whose box scores were read at `readAt`. */
+  async function listIn(season: string, readAt: number): Promise<void> {
+    await listInDirectory('p03', season);
+    await boxScoresReadAt(season, readAt);
+  }
+
+  /** Records that the player joined the team that the source names `sourceTeamRef`. */
+  async function joinTeam(playerId: string, sourceTeamRef: string, joinedAt: number) {
+    const [team] = await db
+      .select({ id: teamSourceRefs.teamId })
+      .from(teamSourceRefs)
+      .where(eq(teamSourceRefs.sourceTeamRef, sourceTeamRef));
+    await db.insert(playerTeamChanges).values({
+      playerId,
+      changedAt: new Date(joinedAt),
+      newTeamId: team?.id,
+      origin: 'observed',
+    });
+  }
+
+  /** The player's complete lines, the earliest game first. */
+  async function linesByStart(playerId: string) {
+    return db
+      .select({
+        id: boxScores.id,
+        gameId: boxScores.gameId,
+        minutes: boxScores.minutes,
+        seconds: boxScores.seconds,
+        overtimeCount: games.overtimeCount,
+        sourceGameRef: games.sourceGameRef,
+      })
+      .from(boxScores)
+      .innerJoin(games, eq(games.id, boxScores.gameId))
+      .where(and(eq(boxScores.playerId, playerId), eq(boxScores.status, 'complete')))
+      .orderBy(asc(games.scheduledStartAt));
+  }
+
   it('[STA-46] [STA-43] [CL-STA-21] stores the games played, average minutes and last game of the season covered, from stored lines', async () => {
     await followIn('2025-26');
-    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual({
-      refreshed: [P03],
-      seasonNotRead: [],
-    });
+    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual(P03_ALONE);
     const row = await stored();
     // His nine lines of 2025-26 add up to 225.4 minutes.
     expect(row?.averageMinutesThisSeason).toBeCloseTo(225.4 / 9, 9);
@@ -159,20 +202,8 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     await followIn('2025-26');
     await refresh(START, OLDEST_SEASON);
     await db.transaction(async (tx) => markUnavailable(tx, { now: START, timeZone: 'UTC' }));
-    const lines = await db
-      .select({
-        id: boxScores.id,
-        gameId: boxScores.gameId,
-        minutes: boxScores.minutes,
-        seconds: boxScores.seconds,
-        at: games.scheduledStartAt,
-      })
-      .from(boxScores)
-      .innerJoin(games, eq(games.id, boxScores.gameId))
-      .where(eq(boxScores.status, 'complete'));
-    const [first] = lines.toSorted((left, right) => left.at.getTime() - right.at.getTime());
-    const later = lines.filter(({ id }) => id !== first?.id).map(({ id }) => id);
-    await db.delete(boxScores).where(inArray(boxScores.id, later));
+    const [first, ...later] = await linesByStart(P03);
+    await db.delete(boxScores).where(inArray(boxScores.id, idsOf(later)));
     await refresh(toEpochMs(START + HOUR_MS), OLDEST_SEASON);
     const row = await stored();
     expect(row?.averageMinutesThisSeason).toBeCloseTo(
@@ -189,29 +220,86 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
   });
 
   it('[STA-46] [CL-STA-05] counts the games missed since his team history gave a player who has played none a team', async () => {
-    const p07 = leaguePlayerId('p07');
     await insertPlayer(db, { source: 'p07' });
-    const [team] = await db
-      .select({ id: teamSourceRefs.teamId })
-      .from(teamSourceRefs)
-      .where(eq(teamSourceRefs.sourceTeamRef, '5'));
-    await db.insert(playerTeamChanges).values({
-      playerId: p07,
-      changedAt: new Date(Date.UTC(2025, 10, 1)),
-      newTeamId: team?.id,
-      origin: 'observed',
-    });
+    await joinTeam(P07, '5', Date.UTC(2025, 10, 1));
     await refresh(START, OLDEST_SEASON);
-    const [row] = await db
-      .select()
-      .from(playerIndicators)
-      .where(eq(playerIndicators.playerId, p07));
-    expect(row).toMatchObject({
+    expect(await stored(P07)).toMatchObject({
       indicatorSeason: '2025-26',
       gamesPlayedThisSeason: 0,
       averageMinutesThisSeason: null,
       lastGamePlayedOn: null,
       consecutiveTeamGamesMissed: 6,
+    });
+  });
+
+  it('[STA-46] [CL-STA-12] writes no row for a listed player while the box scores of the season covered are not read, or were read before the mapping', async () => {
+    await insertPlayer(db, { source: 'p03' });
+    await joinTeam(P03, '4', BEFORE_SEASON);
+    await listInDirectory('p03', '2025-26');
+    const notRead = await refresh(START, OLDEST_SEASON);
+    const rowNotRead = await stored();
+    await boxScoresReadAt('2025-26', START - HOUR_MS);
+
+    expect([notRead, await refresh(START, OLDEST_SEASON)]).toStrictEqual([NO_ROW, NO_ROW]);
+    expect([rowNotRead, await stored()]).toStrictEqual([undefined, undefined]);
+    expect(await indicators(db, P03)).toBeNull();
+  });
+
+  it('[STA-46] [CL-STA-12] writes the row of a listed player once the box scores of the season covered were read since the mapping', async () => {
+    await followIn('2025-26');
+    await joinTeam(P03, '4', BEFORE_SEASON);
+    await listIn('2025-26', START + HOUR_MS);
+    const lines = await linesByStart(P03);
+    const latest = lines.slice(-3);
+    await db.delete(boxScores).where(notInArray(boxScores.id, idsOf(latest)));
+    for (const [index, { id }] of latest.entries()) {
+      const minutes = 30 + 2 * index;
+      await db.update(boxScores).set({ minutes, seconds: 0 }).where(eq(boxScores.id, id));
+    }
+
+    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual(P03_ALONE);
+    expect(await stored()).toMatchObject({
+      indicatorSeason: '2025-26',
+      gamesPlayedThisSeason: 3,
+      averageMinutesThisSeason: 32,
+      lastGamePlayedOn: '2025-11-17',
+      consecutiveTeamGamesMissed: 0,
+    });
+  });
+
+  it('[STA-46] keeps the row of a player unchanged until the box scores of the new season covered are read', async () => {
+    await followIn('2025-26');
+    await refresh(START, OLDEST_SEASON);
+    const before = await stored();
+    expect(before).toMatchObject({ indicatorSeason: '2025-26', gamesPlayedThisSeason: 9 });
+    await insertLeagueSeason(db, '2026-27');
+    await listInDirectory('p03', '2026-27');
+
+    const later = toEpochMs(START + HOUR_MS);
+    expect(await refresh(later, OLDEST_SEASON)).toStrictEqual(NO_ROW);
+    expect(await stored()).toStrictEqual(before);
+
+    await boxScoresReadAt('2026-27', later);
+    await refresh(later, OLDEST_SEASON);
+    expect(await stored()).toMatchObject({
+      indicatorSeason: '2026-27',
+      gamesPlayedThisSeason: 0,
+      computedAt: new Date(later),
+    });
+  });
+
+  it('[STA-46] [CL-STA-21] writes the row of a player whom the season covered does not list, an older season still to read', async () => {
+    await insertPlayer(db, { source: 'p03' });
+    await joinTeam(P03, '4', BEFORE_SEASON);
+    await insertLeagueSeason(db, FIRST_COVERED);
+    await listInDirectory('p03', FIRST_COVERED);
+
+    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual(P03_ALONE);
+    expect(await stored()).toMatchObject({
+      indicatorSeason: '2025-26',
+      gamesPlayedThisSeason: 0,
+      averageMinutesThisSeason: null,
+      consecutiveTeamGamesMissed: 10,
     });
   });
 
@@ -247,7 +335,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     await insertPlayer(db, { source: 'p07' });
     expect(await refresh(UNREAD_DAY, OLDEST_SEASON)).toStrictEqual({
       refreshed: [],
-      seasonNotRead: [P03, leaguePlayerId('p07')],
+      seasonNotRead: [P03, P07],
     });
     expect(await stored()).toBeUndefined();
   });
@@ -270,23 +358,17 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       row: undefined,
       read: null,
       first: null,
-      kept: [{ playerId: leaguePlayerId('p07') }],
+      kept: [{ playerId: P07 }],
     });
 
     // His namesake p02 is confirmed instead, and his lines of 2025-26 are read.
-    await db.insert(playerDirectoryEntries).values({
-      statsSource: STATS_SOURCE,
-      season: '2025-26',
-      sourcePlayerRef: 'p02',
-      displayName: 'Dario Castell',
-      searchNames: ['dario castell'],
-      fetchedAt: new Date(START),
-    });
+    await listInDirectory('p02', '2025-26');
     const confirmed = await db.transaction(async (tx) =>
       confirmMapping(tx, { playerId: P03, sourcePlayerRef: 'p02' }),
     );
     expect(confirmed).toStrictEqual({ ok: true, value: { formerLinesDeleted: 9 } });
     await insertBoxScores(db, { playerId: P03, source: 'p02', season: '2025-26' });
+    await boxScoresReadAt('2025-26', START + HOUR_MS);
     await refresh(toEpochMs(START + HOUR_MS), OLDEST_SEASON);
     const back = await indicators(db, P03);
     // His namesake's ten lines of 2025-26 add up to 237.7 minutes.
@@ -314,7 +396,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
     expect(await stored()).toMatchObject({ gamesPlayedThisSeason: 9 });
     expect({
       p03: await indicators(db, P03),
-      p07: await indicators(db, leaguePlayerId('p07')),
+      p07: await indicators(db, P07),
     }).toStrictEqual({
       p03: null,
       p07: {
@@ -330,20 +412,10 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
 
   it("[STA-46] [CL-STA-05] builds each player's stints from his own team history alone", async () => {
     await followIn('2025-26');
-    const p07 = leaguePlayerId('p07');
     await insertPlayer(db, { source: 'p07' });
     // p03 joined the team of his lines, Lakeport, before the season: given to p07, who has
     // no team history, it would count each of its final games as one he missed.
-    const [team] = await db
-      .select({ id: teamSourceRefs.teamId })
-      .from(teamSourceRefs)
-      .where(eq(teamSourceRefs.sourceTeamRef, '4'));
-    await db.insert(playerTeamChanges).values({
-      playerId: P03,
-      changedAt: new Date(Date.UTC(2025, 9, 1)),
-      newTeamId: team?.id,
-      origin: 'observed',
-    });
+    await joinTeam(P03, '4', BEFORE_SEASON);
     await refresh(START, OLDEST_SEASON);
     const missed = await db
       .select({
@@ -354,24 +426,20 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       .orderBy(playerIndicators.playerId);
     expect(missed).toStrictEqual([
       { playerId: P03, missed: 0 },
-      { playerId: p07, missed: 0 },
+      { playerId: P07, missed: 0 },
     ]);
   });
 
   it('[STA-46] [STA-09] [CL-STA-03] counts in his average minutes a line past 48 minutes that the overtimes of its game allow', async () => {
-    const p10 = leaguePlayerId('p10');
     await insertPlayer(db, { source: 'p10' });
-    await insertBoxScores(db, { playerId: p10, source: 'p10', season: '2025-26' });
+    await insertBoxScores(db, { playerId: P10, source: 'p10', season: '2025-26' });
     // His Pine Valley plays one overtime at home in the second round: 53 minutes at most.
     const [overtime] = await db
       .select({ id: games.id, overtimeCount: games.overtimeCount })
       .from(games)
       .where(eq(games.sourceGameRef, '2025-26:r02:h2'));
     expect(overtime?.overtimeCount).toBe(1);
-    const others = await db
-      .select({ id: boxScores.id, gameId: boxScores.gameId })
-      .from(boxScores)
-      .where(eq(boxScores.playerId, p10));
+    const others = await linesByStart(P10);
     const removed = others.filter(({ gameId }) => gameId !== overtime?.id).map(({ id }) => id);
     await db.delete(boxScores).where(inArray(boxScores.id, removed));
     await db
@@ -379,7 +447,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       .set({ minutes: 50, seconds: 0 })
       .where(eq(boxScores.gameId, overtime?.id ?? 0));
     await refresh(START, OLDEST_SEASON);
-    expect(await indicators(db, p10)).toMatchObject({
+    expect(await indicators(db, P10)).toMatchObject({
       gamesPlayedThisSeason: 1,
       averageMinutesThisSeason: 50,
       lastGamePlayedId: overtime?.id,
@@ -387,32 +455,20 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
   });
 
   it('[STA-46] [STA-09] [CL-STA-03] [CL-STA-21] leaves out of his average minutes a line past 48 minutes in a game without overtime, which still counts as his last game played', async () => {
-    const p10 = leaguePlayerId('p10');
     await insertPlayer(db, { source: 'p10' });
-    await insertBoxScores(db, { playerId: p10, source: 'p10', season: '2025-26' });
-    const lines = await db
-      .select({
-        id: boxScores.id,
-        gameId: boxScores.gameId,
-        overtimeCount: games.overtimeCount,
-        sourceGameRef: games.sourceGameRef,
-        at: games.scheduledStartAt,
-      })
-      .from(boxScores)
-      .innerJoin(games, eq(games.id, boxScores.gameId))
-      .where(eq(boxScores.playerId, p10));
-    const [overtime, latest] = overtimeLineAndLatest(lines);
+    await insertBoxScores(db, { playerId: P10, source: 'p10', season: '2025-26' });
+    const [overtime, latest] = overtimeLineAndLatest(await linesByStart(P10));
     expect([overtime.overtimeCount, latest.overtimeCount]).toStrictEqual([1, 0]);
     await db
       .delete(boxScores)
-      .where(and(eq(boxScores.playerId, p10), notInArray(boxScores.id, [overtime.id, latest.id])));
+      .where(and(eq(boxScores.playerId, P10), notInArray(boxScores.id, [overtime.id, latest.id])));
     await db
       .update(boxScores)
       .set({ minutes: 50, seconds: 0 })
       .where(eq(boxScores.id, overtime.id));
     await db.update(boxScores).set({ minutes: 49, seconds: 0 }).where(eq(boxScores.id, latest.id));
     await refresh(START, OLDEST_SEASON);
-    expect(await indicators(db, p10)).toMatchObject({
+    expect(await indicators(db, P10)).toMatchObject({
       gamesPlayedThisSeason: 2,
       averageMinutesThisSeason: 50,
       lastGamePlayedId: latest.gameId,
@@ -453,7 +509,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
       return refreshIndicators(tx, { now: START, firstCoveredSeason: OLDEST_SEASON });
     });
 
-    expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
+    expect(refreshed).toStrictEqual(P03_ALONE);
     expect(await stored()).toMatchObject({ gamesPlayedThisSeason: 9 });
   });
 
@@ -488,7 +544,7 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
         });
       });
 
-      expect(refreshed).toStrictEqual({ refreshed: [P03], seasonNotRead: [] });
+      expect(refreshed).toStrictEqual(P03_ALONE);
       const rows = await db
         .select({ id: playerIndicators.playerId, at: playerIndicators.computedAt })
         .from(playerIndicators);
@@ -520,6 +576,6 @@ describe('the stored indicators of the player page', { timeout: DATABASE_TEST_TI
   });
 
   it('[STA-46] stores nothing while no player has an established mapping', async () => {
-    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual({ refreshed: [], seasonNotRead: [] });
+    expect(await refresh(START, OLDEST_SEASON)).toStrictEqual(NO_ROW);
   });
 });

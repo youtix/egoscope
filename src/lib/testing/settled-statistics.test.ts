@@ -16,6 +16,7 @@ import {
   sensitivityProfiles,
   serveTestDatabase,
   statsSourceMappings,
+  statsSourceVersions,
   teams,
 } from '@/lib/db';
 import { storeDirectory } from '@/lib/games';
@@ -160,6 +161,31 @@ describe('the settled statistics', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         .from(statsSourceMappings)
         .where(eq(statsSourceMappings.playerId, playerId)),
     ).resolves.toStrictEqual([{ readAt: null }]);
+  });
+
+  it('[STA-46] [CL-STA-12] says that the box scores of each covered season were read at its instant, without a version, in place of an earlier read', async () => {
+    await db.insert(statsSourceVersions).values({
+      statsSource: 'sportsdataverse_espn',
+      resource: 'season_box_scores',
+      season: '2026-27',
+      version: 'v7',
+      fetchedAt: new Date(EARLIER),
+    });
+
+    await settleStatistics(db);
+
+    const { season, version, fetchedAt } = statsSourceVersions;
+    await expect(
+      db
+        .select({ season, version, fetchedAt })
+        .from(statsSourceVersions)
+        .where(eq(statsSourceVersions.resource, 'season_box_scores'))
+        .orderBy(asc(season)),
+    ).resolves.toStrictEqual([
+      { season: '2024-25', version: null, fetchedAt: new Date(AT) },
+      { season: '2025-26', version: null, fetchedAt: new Date(AT) },
+      { season: '2026-27', version: null, fetchedAt: new Date(AT) },
+    ]);
   });
 
   it('changes nothing when it is applied again', async () => {

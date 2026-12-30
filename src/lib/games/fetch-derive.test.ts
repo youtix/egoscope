@@ -357,6 +357,7 @@ describe('the derivations of a fetch unit', { timeout: DATABASE_TEST_TIMEOUT_MS 
   it('[STA-46] [STA-47] runs no derivation after a schedule or a directory not modified', async () => {
     await insertPlayer(db, { source: 'p01' });
     await games(LAST_SEASON);
+    await boxScoresOf(LAST_SEASON);
     await directoryOf(LAST_SEASON, 5);
     await run();
     clock.advance(MINUTE);

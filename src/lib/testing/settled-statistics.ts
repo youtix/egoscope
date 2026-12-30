@@ -9,6 +9,7 @@ import {
   playerDirectoryEntries,
   profileValueVersions,
   statsSourceMappings,
+  statsSourceVersions,
   teams,
   teamSeasons,
 } from '@/lib/db';
@@ -38,6 +39,7 @@ import type { EpochMs } from '@/lib/time';
 /** The covered seasons of the invented league, oldest first, the last one in progress (CL-STA-29). */
 export const COVERED_SEASONS = ['2024-25', '2025-26', '2026-27'] as const;
 const CURRENT_SEASON = '2026-27';
+const STATS_SOURCE = 'sportsdataverse_espn';
 
 /** Whether the invented league knows the player that the source names `ref`: the player of an instance has a reference of his own. */
 const isLeaguePlayer = (ref: string): ref is LeaguePlayer =>
@@ -78,6 +80,37 @@ async function storeSeasonDirectory(tx: Transaction, season: string): Promise<vo
   expectDone(await storeDirectory(tx, { season, entries }), `The directory of ${season}`);
 }
 
+/**
+ * Says that the box scores of `season` were read now, for every player mapped so far
+ * (CL-STA-12), without a version, so that the next read of an update takes the whole file.
+ * It replaces what an earlier seed or update said: that read asked for none of the players
+ * mapped since.
+ */
+async function markBoxScoresRead(tx: Transaction, season: string): Promise<void> {
+  const read = { version: null, fetchedAt: new Date(now()) };
+  const { statsSource, resource, season: ofSeason } = statsSourceVersions;
+  await tx
+    .insert(statsSourceVersions)
+    .values({ statsSource: STATS_SOURCE, resource: 'season_box_scores', season, ...read })
+    .onConflictDoUpdate({ target: [statsSource, resource, ofSeason], set: read });
+}
+
+/** Stores the games of `season`, its directory and the lines of each mapped player of the league, all read now. */
+async function storeSeason(
+  tx: Transaction,
+  season: string,
+  mappings: Awaited<ReturnType<typeof establishedMappings>>,
+): Promise<void> {
+  await insertLeagueSeason(tx, season, { phases: 'every' });
+  await storeSeasonDirectory(tx, season);
+  for (const [playerId, ref] of mappings) {
+    if (isLeaguePlayer(ref)) {
+      await insertBoxScores(tx, { playerId, source: ref, season });
+    }
+  }
+  await markBoxScoresRead(tx, season);
+}
+
 /** Applies the player file to each mapped player of the league whom no read of it has listed yet (CL-JOU-25). */
 async function applyRecords(tx: Transaction): Promise<void> {
   const mappings = await tx
@@ -113,27 +146,22 @@ async function applyRecords(tx: Transaction): Promise<void> {
  * Leaves the statistics of every player with an established mapping as a finished update
  * leaves them (STA-32, JOU-13, STA-46): the covered seasons of the invented league with
  * every game that counts, the player directory, and the lines of each player whom the
- * league knows; then, through the production functions of `games`, his current team and
- * his team history, from his games and from the player file, the box scores that the
- * source never published marked unavailable, and the indicators of each. The player of an
- * instance, whose source reference the league does not know, keeps the lines that his
- * instance wrote. Runs in the seed's transaction `db`, calls the fake alone, and queues
- * nothing: applied twice, or after a real update, it changes nothing. It leaves to the
- * update the playoff series, which no screen that the guard reads shows. A registered
- * scenario that maps a player to the source ends with it, so that a pass which any
- * journey starts leaves what the others read as it is.
+ * league knows, each season's box scores said to be read now; then, through the production
+ * functions of `games`, his current team and his team history, from his games and from the
+ * player file, the box scores that the source never published marked unavailable, and the
+ * indicators of each. The player of an instance, whose source reference the league does
+ * not know, keeps the lines that his instance wrote. Runs in the seed's transaction `db`,
+ * calls the fake alone, and queues nothing: applied twice, or after a real update, it
+ * changes only when the box scores were read, and forgets the version of that read. It
+ * leaves to the update the playoff series, which no screen that the guard reads shows. A
+ * registered scenario that maps a player to the source ends with it, so that a pass which
+ * any journey starts leaves what the others read as it is.
  */
 export async function settleStatistics(db: Database): Promise<void> {
   const mappings = await establishedMappings(db);
   await db.transaction(async (tx) => {
     for (const season of COVERED_SEASONS) {
-      await insertLeagueSeason(tx, season, { phases: 'every' });
-      await storeSeasonDirectory(tx, season);
-      for (const [playerId, ref] of mappings) {
-        if (isLeaguePlayer(ref)) {
-          await insertBoxScores(tx, { playerId, source: ref, season });
-        }
-      }
+      await storeSeason(tx, season, mappings);
     }
     await followLatestNames(tx);
     for (const playerId of mappings.keys()) {

@@ -103,7 +103,6 @@ const UNFILLED_TABLES = [
   'scheduler_lease',
   'series',
   'stat_corrections',
-  'stats_source_versions',
   'tally_exits',
   'tracked_game_results',
   'type_illustration_sources',
