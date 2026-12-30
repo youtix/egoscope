@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 
 import { eq, isNotNull } from 'drizzle-orm';
-import { redirect } from 'next/navigation';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -34,16 +33,28 @@ const { requireSession, refresh } = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
 }));
+
+/** What `redirect()` throws in these tests: the address it sends the device to. */
+class Redirected extends Error {
+  readonly to: string;
+
+  constructor(to: string) {
+    super(`Redirected to ${to}`);
+    this.to = to;
+  }
+}
+
 vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
   requireSession,
 }));
 vi.mock(import('next/cache'), async (importOriginal) => ({ ...(await importOriginal()), refresh }));
-// The real redirect, watched, so that a test sees where it sends the device.
-vi.mock(import('next/navigation'), async (importOriginal) => {
-  const actual = await importOriginal();
-  return { ...actual, redirect: vi.fn(actual.redirect) };
-});
+vi.mock(import('next/navigation'), async (importOriginal) => ({
+  ...(await importOriginal()),
+  redirect: (to: string) => {
+    throw new Redirected(to);
+  },
+}));
 // The real journal, watched, so that a test can have its second write fail.
 vi.mock(import('@/lib/journal'), async (importOriginal) => {
   const actual = await importOriginal();
@@ -262,9 +273,10 @@ describe('acceptAllProposedSupplements', { timeout: DATABASE_TEST_TIMEOUT_MS }, 
       await profiled('Abel Quinto');
       requireSession.mockResolvedValue(err(error));
 
-      await expect(acceptAllProposedSupplements(TYPE_ID)).rejects.toThrow('NEXT_REDIRECT');
+      await expect(acceptAllProposedSupplements(TYPE_ID)).rejects.toStrictEqual(
+        new Redirected(paths.editTypeSheet(TYPE_ID)),
+      );
 
-      expect(redirect).toHaveBeenCalledExactlyOnceWith(paths.editTypeSheet(TYPE_ID));
       expect(requireSession).toHaveBeenCalledExactlyOnceWith(paths.editTypeSheet(TYPE_ID));
       await expect(written()).resolves.toStrictEqual(NOTHING);
     },
