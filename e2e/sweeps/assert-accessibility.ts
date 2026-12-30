@@ -1,12 +1,12 @@
 /**
  * The checks of an assembled screen that the accessibility watch does not make (IHM-01,
  * IHM-60, IHM-62, IHM-63): nothing wider than its box, every button and link named, the sign
- * of every figure said by a screen reader, and the last action clear of the navigation bar.
- * Each gives the list of the problems of the page as it is now, so that a test compares it
- * with an empty list and a failure names the element. The functions named `read…` run in the
- * page, so each holds all that it calls.
+ * of every figure said by a screen reader, the last action clear of the navigation bar, and
+ * the words that a person sees (CA-IHM-16). Each gives the list of the problems of the
+ * page as it is now, so that a test compares it with an empty list and a failure names the
+ * element. The functions named `read…` run in the page, so each holds all that it calls.
  */
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /** A signed figure as the screen writes it, and what is wrong with its sign, if anything. */
 type SignedFigure = Readonly<{ text: string; fault: string | null; markup: string }>;
@@ -101,14 +101,16 @@ function readSignedFigures(markup: number): SignedFigure[] {
 function readLastAction(markup: number): string[] {
   const { document } = globalThis;
   globalThis.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+  const displayed = (selector: string) =>
+    [...document.querySelectorAll(selector)].filter((element) =>
+      element.checkVisibility({ visibilityProperty: true }),
+    );
   // A long list has a second navigation, inside `main`, between its pages.
-  const bar = document.querySelector('nav:not(main nav)')?.getBoundingClientRect();
+  const bar = displayed('nav:not(main nav)')[0]?.getBoundingClientRect();
   if (bar === undefined) {
     return ['no navigation bar'];
   }
-  const last = [...document.querySelectorAll('main :is(button, a[href])')].findLast((action) =>
-    action.checkVisibility({ visibilityProperty: true }),
-  );
+  const last = displayed('main :is(button, a[href])').at(-1);
   if (last === undefined) {
     return [];
   }
@@ -118,12 +120,52 @@ function readLastAction(markup: number): string[] {
   return isUnderTheBar ? [`under the navigation bar: ${last.outerHTML.slice(0, markup)}`] : [];
 }
 
+/** The texts of `element` that a person does not see whole, in their order. */
+function readUnseen(element: Element, rounding: number): string[] {
+  const { document } = globalThis;
+  const isWithin = (box: DOMRect, frame: DOMRect) =>
+    box.left >= frame.left - rounding &&
+    box.right <= frame.right + rounding &&
+    box.top >= frame.top - rounding &&
+    box.bottom <= frame.bottom + rounding;
+  // Whether `holder`, an element around a text whose box is `box`, leaves the text whole.
+  const isLeaving = (holder: Element, box: DOMRect) => {
+    const { clipPath, overflow } = globalThis.getComputedStyle(holder);
+    const isCutting = /hidden|clip/u.test(overflow);
+    return clipPath === 'none' && (!isCutting || isWithin(box, holder.getBoundingClientRect()));
+  };
+  const isSeen = (text: Node) => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const box = range.getBoundingClientRect();
+    const holders: Element[] = [];
+    for (let holder = text.parentElement; holder !== null; holder = holder.parentElement) {
+      holders.push(holder);
+    }
+    return (
+      holders[0]?.checkVisibility({ visibilityProperty: true, opacityProperty: true }) === true &&
+      box.width > rounding &&
+      isWithin(box, document.documentElement.getBoundingClientRect()) &&
+      holders.every((holder) => isLeaving(holder, box))
+    );
+  };
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const texts: Node[] = [];
+  while (walker.nextNode() !== null) {
+    texts.push(walker.currentNode);
+  }
+  return texts
+    .filter((text) => text.textContent?.trim() !== '' && !isSeen(text))
+    .map((text) => text.textContent?.trim() ?? '');
+}
+
 /**
  * What the page shows wider than its box: the page itself, when it scrolls sideways, and each
  * text, figure or block that leaves its box or ends in an ellipsis, apart from the texts
  * hidden for screen readers and the free text of a one-line field (IHM-01, IHM-60). It judges
  * the width alone, and the height where lines are clamped: a text folded behind its button is
- * whole.
+ * whole. It does not see a text that leaves its box on the left, such as a line aligned to the
+ * end of its box, since a box scrolls to its right alone.
  */
 export async function overflows(page: Page): Promise<readonly string[]> {
   return page.evaluate(readOverflows, OVERFLOW_SETTINGS);
@@ -160,9 +202,19 @@ export async function unspoken(page: Page): Promise<readonly string[]> {
 
 /**
  * What keeps the last button or link of `main`, when it has one, out of reach once the page is
- * scrolled to its end: the navigation bar over it (IHM-01, IHM-63). A page without the bar is
- * a problem too, since nothing was then compared.
+ * scrolled to its end: the navigation bar over it (IHM-01, IHM-63). A page without the bar, or
+ * whose bar is not displayed, is a problem too, since nothing was then compared.
  */
 export async function unreachable(page: Page): Promise<readonly string[]> {
   return page.evaluate(readLastAction, SHOWN_MARKUP);
+}
+
+/**
+ * The texts of `words` that no one sees whole: not displayed, transparent, cut by a box or a
+ * clip as a text for screen readers alone is, or out of the page. A text counts by its own box,
+ * where Playwright's `toBeVisible` judges the element that `words` finds, whose other texts may
+ * be shown, and takes a box of one pixel as visible (IHM-61, CA-IHM-16).
+ */
+export async function unseen(words: Locator): Promise<readonly string[]> {
+  return words.evaluate(readUnseen, ROUNDING_PX);
 }

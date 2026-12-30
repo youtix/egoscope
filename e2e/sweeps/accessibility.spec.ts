@@ -1,6 +1,6 @@
 import { pageWith } from '../fixtures/probe-pages';
 import { expect, test } from '../fixtures/test';
-import { overflows, signedFigures, unreachable, unspoken } from './assert-accessibility';
+import { overflows, signedFigures, unreachable, unseen, unspoken } from './assert-accessibility';
 import { visit, WATCHED_ASSERTION_MS } from './crawl';
 import { LOT_1_ROUTES } from './routes';
 
@@ -107,7 +107,15 @@ async function seedAnsel(request: APIRequestContext): Promise<void> {
 
 /** The first of the texts that read exactly `text`: the player's, before the type's trend. */
 const wordsOf = (scope: Locator, text: RegExp | string): Locator =>
-  scope.getByText(text, { exact: true }).filter({ visible: true }).first();
+  scope.getByText(text, { exact: true }).first();
+
+/** The word `word` beside the first label `label`: the player's, before the type's trend. */
+const wordBeside = (scope: Locator, label: 'Mean gap' | 'Verdict', word: string): Locator =>
+  scope
+    .getByRole('paragraph', { includeHidden: true })
+    .filter({ has: scope.page().getByText(label, { exact: true }) })
+    .first()
+    .getByText(word, { exact: true });
 
 /** The first of the facts of a case that read exactly `origin`, never the choice of a filter. */
 const originOf = (scope: Locator, origin: RegExp): Locator =>
@@ -124,8 +132,9 @@ const WORDED_PAGES: readonly WordedPage[] = [
       const storm = main.getByRole('listitem', { name: 'Media storm', exact: true });
       const birthday = main.getByRole('listitem', { name: "Player's birthday", exact: true });
       return [
-        wordsOf(storm, 'inconclusive'),
-        wordsOf(storm, /^Mean gap\s*\+0\.25\s*increase$/u),
+        wordBeside(storm, 'Verdict', 'inconclusive'),
+        wordBeside(storm, 'Mean gap', '+0.25'),
+        wordBeside(storm, 'Mean gap', 'increase'),
         wordsOf(storm, '7 valid cases: 7 historical'),
         wordsOf(birthday, 'inconclusive for this player (0 valid cases of the 5 needed)'),
       ];
@@ -138,8 +147,9 @@ const WORDED_PAGES: readonly WordedPage[] = [
       return `${ANSEL}/profiles/media-storm`;
     },
     words: (main) => [
-      wordsOf(main, 'inconclusive'),
-      wordsOf(main, /^Mean gap\s*\+0\.25\s*increase$/u),
+      wordBeside(main, 'Verdict', 'inconclusive'),
+      wordBeside(main, 'Mean gap', '+0.25'),
+      wordBeside(main, 'Mean gap', 'increase'),
       wordsOf(main, '7 valid cases: 7 historical'),
       originOf(main, /^Historical$/u),
     ],
@@ -162,8 +172,9 @@ const WORDED_PAGES: readonly WordedPage[] = [
       return `/players/${player.id}/profiles/${eventType.id}`;
     },
     words: (main) => [
-      wordsOf(main, 'possible, increase'),
-      wordsOf(main, /^Mean gap\s*\+0\.95\s*increase$/u),
+      wordBeside(main, 'Verdict', 'possible, increase'),
+      wordBeside(main, 'Mean gap', '+0.95'),
+      wordBeside(main, 'Mean gap', 'increase'),
       wordsOf(main, '5 valid cases: 5 historical'),
       originOf(main, /^Historical$/u),
     ],
@@ -189,12 +200,14 @@ test.describe('without color', () => {
       await page.emulateMedia({ colorScheme: 'light', forcedColors: 'active' });
       for (const text of texts) {
         await expect(text).toBeVisible({ timeout: WATCHED_ASSERTION_MS });
+        expect(await unseen(text), 'Words that no one sees').toStrictEqual([]);
       }
 
       await page.emulateMedia({ colorScheme, forcedColors: 'none' });
       await styleRoot(page, 'filter', GRAYSCALE);
       for (const text of texts) {
         await expect(text).toBeVisible({ timeout: WATCHED_ASSERTION_MS });
+        expect(await unseen(text), 'Words that no one sees').toStrictEqual([]);
       }
     });
   }
@@ -312,7 +325,7 @@ test.describe('the checks, on a small document of their own', () => {
     ]);
   });
 
-  test('[IHM-01] [IHM-63] finds the last action under the navigation bar, and a page without the bar', async ({
+  test('[IHM-01] [IHM-63] finds the last action under the navigation bar, a page without the bar, and a bar that is not displayed', async ({
     page,
   }) => {
     await page.setContent(pageWithBar(`${TALL}${ACTION}`));
@@ -320,6 +333,40 @@ test.describe('the checks, on a small document of their own', () => {
 
     await page.setContent(pageWith(ACTION));
     expect(await unreachable(page)).toStrictEqual(['no navigation bar']);
+
+    await page.setContent(`${pageWithBar(ACTION)}<style>nav { display: none }</style>`);
+    expect(await unreachable(page)).toStrictEqual(['no navigation bar']);
+  });
+
+  test('[CA-IHM-16] [IHM-61] finds a direction and a verdict that no one sees, however they are hidden, beside a label and a figure that are shown', async ({
+    page,
+  }) => {
+    const onePixel =
+      'position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap';
+    const hidings = [
+      'display: none',
+      'visibility: hidden',
+      'opacity: 0',
+      'font-size: 0',
+      onePixel,
+      `${onePixel}; clip-path: inset(50%)`,
+      'clip-path: inset(50%)',
+      'position: absolute; left: -9999px',
+    ];
+    const main = page.getByRole('main');
+
+    for (const hiding of hidings) {
+      const gap = `<p><span>Mean gap</span> <span>+0.25</span> <span style="${hiding}">increase</span></p>`;
+      const verdict = `<p><button type="button">Verdict</button> <span style="${hiding}">inconclusive</span></p>`;
+      await page.setContent(pageWith(`${gap}${verdict}<p>inconclusive, increase</p>`));
+
+      expect(await unseen(main), hiding).toStrictEqual(['increase', 'inconclusive']);
+      const direction = wordBeside(main, 'Mean gap', 'increase');
+      expect(await unseen(direction), hiding).toStrictEqual(['increase']);
+      const level = wordBeside(main, 'Verdict', 'inconclusive');
+      expect(await unseen(level), hiding).toStrictEqual(['inconclusive']);
+      expect(await unseen(wordBeside(main, 'Mean gap', '+0.25')), hiding).toStrictEqual([]);
+    }
   });
 
   test('finds nothing on a document that breaks none of the rules', async ({ page }) => {
@@ -330,6 +377,7 @@ test.describe('the checks, on a small document of their own', () => {
     expect(await overflows(page)).toStrictEqual([]);
     expect(await unspoken(page)).toStrictEqual([]);
     expect(await unreachable(page)).toStrictEqual([]);
+    expect(await unseen(page.getByRole('main'))).toStrictEqual([]);
     expect(await signedFigures(page)).toStrictEqual([
       { text: '+0.25', fault: null, markup: '<span>+0.25</span>' },
       { text: '\u{2212}0.30', fault: null, markup: '<span>\u{2212}0.30</span>' },
