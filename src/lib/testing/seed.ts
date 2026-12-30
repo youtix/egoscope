@@ -2,10 +2,12 @@ import { err, ok } from '@/lib/result';
 
 import { ownArticleFate } from './instances/own-article-fate';
 import { ownBacktestBlock } from './instances/own-backtest-block';
+import { ownBereavementEvent } from './instances/own-bereavement-event';
 import { ownBereavementRequestToDo } from './instances/own-bereavement-request-to-do';
 import { ownCopiedRequests } from './instances/own-copied-requests';
 import { ownDetectionJournal } from './instances/own-detection-journal';
 import { ownDirectoryIdentity } from './instances/own-directory-identity';
+import { ownEventsToReview } from './instances/own-events-to-review';
 import { ownJournalEntries } from './instances/own-journal-entries';
 import { ownLot2EventEverywhere } from './instances/own-lot2-event-everywhere';
 import { ownPlayerDetectedBlock } from './instances/own-player-detected-block';
@@ -40,10 +42,12 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
 >([
   ['own-article-fate', ownArticleFate],
   ['own-backtest-block', ownBacktestBlock],
+  ['own-bereavement-event', ownBereavementEvent],
   ['own-bereavement-request-to-do', ownBereavementRequestToDo],
   ['own-copied-requests', ownCopiedRequests],
   ['own-detection-journal', ownDetectionJournal],
   ['own-directory-identity', ownDirectoryIdentity],
+  ['own-events-to-review', ownEventsToReview],
   ['own-journal-entries', ownJournalEntries],
   ['own-lot2-event-everywhere', ownLot2EventEverywhere],
   ['own-player-detected-block', ownPlayerDetectedBlock],
