@@ -21,6 +21,12 @@ import { writePlan } from '@/lib/wake-plan';
 import { sentence } from '@/lib/wording';
 
 import {
+  checkLanguageModel,
+  checkNewsFeeds,
+  checkNotifications,
+  limitsInUse,
+} from './installation-check-lot2';
+import {
   databaseSentence,
   hostSentence,
   statsSourceSentence,
@@ -219,13 +225,12 @@ const LOT_1_CHECKS: readonly ServiceStep[] = [
   { service: 'trigger_service', needsDatabase: true, check: checkTrigger },
 ];
 
-// The Lot 2 checks of module map 1.10: one slot per service, which F-installation-check-lot2
-// fills with one import and one entry, with its test, in this order.
-//
-// - `language_model`: the health of the model chain.
-// - `news_feeds` (`collection.checkFeeds`): each active press source read once.
-// - `notifications` (`notifications.registerWebhook`, `webhookStatus`): the Telegram webhook.
-const LOT_2_CHECKS: readonly ServiceStep[] = [];
+// The Lot 2 checks of module map 1.10, made after those of Lot 1 and only while Lot 2 is active.
+const LOT_2_CHECKS: readonly ServiceStep[] = [
+  { service: 'language_model', needsDatabase: true, check: checkLanguageModel },
+  { service: 'news_feeds', needsDatabase: true, check: checkNewsFeeds },
+  { service: 'notifications', needsDatabase: true, check: checkNotifications },
+];
 
 /** The call context of a check that starts now. */
 const callContext = (): CallContext => ({
@@ -263,8 +268,9 @@ async function runSteps(
 }
 
 /**
- * The parameters of the active lot without a value, and what went wrong when they could not
- * be read, a failure of the database's own row; none while the database does not answer.
+ * The parameters of the active lot without a value, Groq's only while the chain holds Groq, and
+ * what went wrong when they could not be read, a failure of the database's own row; none while
+ * the database does not answer.
  */
 async function readUnset(
   db: Database | null,
@@ -272,9 +278,15 @@ async function readUnset(
   if (db === null) {
     return { unset: [], problems: [] };
   }
-  const outcome = await bounded('limits', async () => listRegistry(db, activeLot()));
+  const outcome = await bounded('limits', async () => {
+    const rows = await listRegistry(db, activeLot());
+    return limitsInUse(
+      db,
+      rows.filter(({ setting }) => setting?.value === null),
+    );
+  });
   return outcome.kind === 'done'
-    ? { unset: outcome.value.filter(({ setting }) => setting?.value === null), problems: [] }
+    ? { unset: outcome.value, problems: [] }
     : { unset: [], problems: [brokenSentence(outcome)] };
 }
 
@@ -348,15 +360,17 @@ export async function checkServices(
 /**
  * The installation check, run at any time (TRV-47, CA-TRV-15; CL-TRV-04, CL-TRV-12): the
  * database first, then at the same time the runtime cache, the host's system variables, the
- * stats source, the backup storage's round trip and the trigger, then the Lot 2 checks while
- * Lot 2 is active. Each service has one result, success or failure with its probable cause and
- * what to do in plain English; a quota limit not entered yet fails the row of its service. A
- * check that fails, throws or does not answer in time changes no other row, and a check that
- * needs the database is not made while it does not answer. Once every row is known, and only
- * when the database answered, it rewrites the wake plan (module map §1.9) and writes one
- * journal entry; it journals no failed call (CL-TRV-31) and opens no incident of its own. The
- * answer, the entry and the log hold no secret (TRV-64). It always answers, and checks no
- * session: the action that calls it does.
+ * stats source, the backup storage's round trip and the trigger; then, while Lot 2 is active and
+ * at the same time, the language model, the news feeds and the Telegram webhook, which it
+ * registers. Each service has one result, success or failure with its probable cause and what
+ * to do in plain English; a quota limit not entered yet fails the row of its service, Groq's
+ * only while the model chain holds Groq. A check that fails, throws or does not answer in time
+ * changes no other row, and a check that needs the database is not made while it does not
+ * answer. Once every row is known, and only when the database answered, it rewrites the wake
+ * plan (module map §1.9), since the registration may have changed how Telegram's updates
+ * arrive, and writes one journal entry; it journals no failed call (CL-TRV-31) and opens no
+ * incident of its own. The answer, the entry and the log hold no secret (TRV-64). It always
+ * answers, and checks no session: the action that calls it does.
  */
 export async function checkInstallation(): Promise<InstallationCheck> {
   return checkServices();

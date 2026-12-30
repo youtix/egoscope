@@ -567,9 +567,9 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expect(services.map(({ service }) => service)).toStrictEqual(LOT_1_SERVICES);
     });
 
-    it('[TRV-47] runs them after those of Lot 1 at lot 2, their rows last, and has none of its own yet', async () => {
+    it('[TRV-47] runs them after those of Lot 1 at lot 2, their rows last', async () => {
       await everyQuotaLimitEntered(db);
-      const { checkInstallation, checkServices } = await load({ EGOSCOPE_LOT: '2' });
+      const { checkServices } = await load({ EGOSCOPE_LOT: '2' });
       const steps: string[] = [];
       onOwnKey('delete', async () => {
         await new Promise((resolve) => {
@@ -580,14 +580,12 @@ describe('checkInstallation', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       });
 
       const given = await checkServices(lot2Check(steps));
-      const own = await checkInstallation();
 
-      expect(steps.slice(0, 2)).toStrictEqual(['lot 1', 'lot 2']);
+      expect(steps).toStrictEqual(['lot 1', 'lot 2']);
       expect(given.services).toStrictEqual([
         ...rows(),
         { service: 'notifications', result: 'failure', problems: ['The webhook is missing.'] },
       ]);
-      expect(own.services).toStrictEqual(rows());
     });
   });
 });

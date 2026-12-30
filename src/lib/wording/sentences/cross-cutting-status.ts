@@ -68,5 +68,33 @@ export const crossCuttingStatusSentences = {
   statusNoRestoreReason:
     "A restore made with the restore command shows here until the journal's retention ends.",
 
+  // The status screen, the Lot 2 checks of its installation check: the language model, each
+  // provider of its chain and its quota, a news feed that failed, by its outlet, and Telegram,
+  // which refuses the bot or keeps the app on the periodic check (TRV-47, CA-TRV-15, TEL-31)
+  installationCheckModelNotConfigured:
+    'The language model is not configured: set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_AI_API_TOKEN in the Vercel project settings, then deploy again.',
+  installationCheckPrimaryModelUnknown:
+    'The app does not know the model "{model}": correct "Primary language model" in the parameters.',
+  installationCheckFallbackModelUnknown:
+    'The app does not know the model "{model}": correct "Fallback language model" in the parameters.',
+  installationCheckProviderSilent:
+    '{provider} gave no usable answer: it may be out of service, so run the check again later, or it may refuse the key, so check {variables} in the Vercel project settings.',
+  installationCheckQuotaReached:
+    'The quota of {service} is reached: run the check again after its reset.',
+  installationCheckQuotaReachedUntil:
+    'The quota of {service} is reached until {date}: run the check again after that.',
+  installationCheckFeedFailed: '{outlet}: {problem}',
+  installationCheckTelegramNotConfigured:
+    'Telegram is not configured: set TELEGRAM_BOT_TOKEN to the token that BotFather gives, in the Vercel project settings, then deploy again.',
+  installationCheckTelegramToken:
+    "Telegram refuses the bot's token: create a new one with BotFather, set it as TELEGRAM_BOT_TOKEN in the Vercel project settings, then deploy again.",
+  installationCheckTelegramSilent: 'Telegram gave no usable answer: run the check again later.',
+  installationCheckPollingVariable:
+    'Messages to the bot still arrive, but more slowly, by a periodic check (polling): the webhook needs {variable}, which is missing. Set it in the Vercel project settings, deploy again, then run the check again.',
+  installationCheckPollingRefused:
+    'Messages to the bot still arrive, but more slowly, by a periodic check (polling): Telegram refused the webhook and said "{description}". Correct APP_BASE_URL or TELEGRAM_WEBHOOK_SECRET in the Vercel project settings, deploy again, then run the check again.',
+  installationCheckPollingDelivery:
+    'Messages to the bot still arrive, but more slowly, by a periodic check (polling): Telegram could not deliver to the webhook on {date} and said "{message}". Check that APP_BASE_URL is the public address of the app, then run the check again.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
