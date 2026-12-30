@@ -83,6 +83,10 @@ export const JOURNAL_VALUE_LABELS = {
     ['backup', 'Backup'],
     ['full_export', 'Full export'],
   ],
+  InstallationCheckResult: [
+    ['success', 'OK'],
+    ['failure', 'Failed'],
+  ],
   // --- Scheduled tasks (section 9.1) and incident kinds (section 9.2) ----------------
   TaskKey: [
     ['statistics-update', 'Schedule and statistics update'],

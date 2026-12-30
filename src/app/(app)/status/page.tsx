@@ -8,6 +8,8 @@ import { RestoreSection } from './backups-restore-section';
 import { BackupsSection } from './backups-section';
 import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
+import { startInstallationCheck } from './installation-check-actions';
+import { InstallationCheckSection } from './installation-check-section';
 import { PendingSection } from './pending-section';
 import { statusContext } from './queries';
 import { QuotasSection } from './quotas-section';
@@ -46,7 +48,7 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <RefetchSection />
 
-      {/* --- Slot: installation check, which SX-status-installation-check adds --- */}
+      <InstallationCheckSection zone={zone} start={startInstallationCheck} />
 
       <QuotasSection />
 

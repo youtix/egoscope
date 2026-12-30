@@ -11,6 +11,8 @@ import { RestoreSection } from './backups-restore-section';
 import { BackupsSection } from './backups-section';
 import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
+import { startInstallationCheck } from './installation-check-actions';
+import { InstallationCheckSection } from './installation-check-section';
 import AppStatusPage from './page';
 import { PendingSection } from './pending-section';
 import { QuotasSection } from './quotas-section';
@@ -49,6 +51,9 @@ vi.mock(import('./incidents-section'), () => ({
   IncidentsSection: vi.fn<typeof IncidentsSection>(),
 }));
 vi.mock(import('./pending-section'), () => ({ PendingSection: vi.fn<typeof PendingSection>() }));
+vi.mock(import('./installation-check-section'), () => ({
+  InstallationCheckSection: vi.fn<typeof InstallationCheckSection>(),
+}));
 vi.mock(import('./quotas-section'), () => ({ QuotasSection: vi.fn<typeof QuotasSection>() }));
 vi.mock(import('./storage-section'), () => ({ StorageSection: vi.fn<typeof StorageSection>() }));
 vi.mock(import('./backups-section'), () => ({ BackupsSection: vi.fn<typeof BackupsSection>() }));
@@ -64,6 +69,7 @@ const SECTIONS = [
   ServicesSection,
   IncidentsSection,
   PendingSection,
+  InstallationCheckSection,
   QuotasSection,
   StorageSection,
   BackupsSection,
@@ -117,6 +123,15 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(vi.mocked(RunTaskSection).mock.calls[0]?.[0]).toStrictEqual({
       tasks: registry().map(({ key }) => key),
       run: runTaskNow,
+    });
+  });
+
+  it('[TRV-47] gives the installation check its action and the owner’s zone, in which it writes its date', async () => {
+    render(await AppStatusPage());
+
+    expect(vi.mocked(InstallationCheckSection).mock.calls[0]?.[0]).toStrictEqual({
+      zone: 'America/New_York',
+      start: startInstallationCheck,
     });
   });
 
