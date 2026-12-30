@@ -10,6 +10,8 @@ import { createHash } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { z } from 'zod';
 
+import { LOT2_INSTANCE_SCHEMAS, NAMED_PLAYER } from './instances-lot2';
+
 import type { APIRequestContext } from '@playwright/test';
 
 // The control that seeds, and its answer to a seed that it applied.
@@ -35,8 +37,6 @@ export function instanceKey({
     .slice(0, KEY_DIGITS);
 }
 
-// A player that a scenario answers: his identifier and his invented name.
-const NAMED_PLAYER = z.strictObject({ id: z.uuid(), name: z.string() });
 // A type and a historical event of own-types-to-merge, which it answers in lists.
 const OWN_TYPE_TO_MERGE = z.strictObject({ id: z.string(), name: z.string() });
 const OWN_EVENT_TO_MERGE = z.strictObject({
@@ -46,11 +46,6 @@ const OWN_EVENT_TO_MERGE = z.strictObject({
 });
 // An illustration source of a proposal, as `own-type-to-reject` answers it.
 const SOURCE = z.strictObject({ url: z.string(), outlet: z.string(), title: z.string() });
-// The parts that the answer of `own-detection-request` repeats: a paused player, a request
-// with its reference and a detected event with its description.
-const PAUSED_PLAYER = NAMED_PLAYER.extend({ status: z.literal('paused') });
-const REQUEST = z.strictObject({ id: z.int(), reference: z.string() });
-const EVENT = z.strictObject({ id: z.int(), description: z.string() });
 
 // An event of own-bereavement-event, which it answers in a list.
 const OWN_BEREAVEMENT_EVENT = z.strictObject({
@@ -81,19 +76,11 @@ const REMAPPABLE_IDENTITY = z.strictObject({
 });
 
 // What each per-caller scenario of src/lib/testing/instances/ answers, by name: one schema
-// per scenario, which a task that adds a scenario adds here.
+// per scenario. A task that adds a Lot 2 scenario adds its schema in instances-lot2.ts, and
+// one that adds any other scenario adds it here. The spread stays the last member: TypeScript
+// then refuses a name that both files hold, while a member written before a spread would be
+// replaced without an error by one of the same name that the spread brings.
 const INSTANCE_SCHEMAS = {
-  'own-article-fate': z.strictObject({
-    article: z.strictObject({
-      id: z.int(),
-      title: z.string(),
-      outlet: z.string(),
-      link: z.string(),
-    }),
-    players: z.strictObject({ recognized: NAMED_PLAYER, added: NAMED_PLAYER }),
-    event: z.strictObject({ id: z.int() }),
-    models: z.strictObject({ first: z.string(), second: z.string() }),
-  }),
   'own-backtest-block': z.strictObject({
     withoutBacktest: z.strictObject({
       id: z.uuid(),
@@ -124,39 +111,6 @@ const INSTANCE_SCHEMAS = {
     }),
     eventType: z.strictObject({ id: z.string(), name: z.string() }),
   }),
-  'own-detection-journal': z.strictObject({
-    day: z.iso.date(),
-    counters: z.strictObject({
-      articlesReceived: z.int(),
-      articlesNotPrefilteredIn: z.int(),
-      articlesClassified: z.int(),
-      articlesClassifiedWithoutFact: z.int(),
-      articlesFailed: z.int(),
-      articlesStillQueued: z.int(),
-      factsAttachedToExistingEvent: z.int(),
-      factsBelowThreshold: z.int(),
-      factsBelowCoverageThreshold: z.int(),
-      factsOld: z.int(),
-      factsAlreadyReportedByBacktest: z.int(),
-      proposalsSubmitted: z.int(),
-      occurrencesAdded: z.int(),
-      descriptionsReplaced: z.int(),
-      eventsCreated: z.int(),
-      quotaCallsUsed: z.int(),
-      quotaCallsLeft: z.int(),
-    }),
-    modelId: z.string(),
-  }),
-  'own-detection-request': z.strictObject({
-    eventType: z.strictObject({ id: z.string(), name: z.string() }),
-    urgent: z.strictObject({
-      player: PAUSED_PLAYER,
-      request: REQUEST,
-      playedEvent: EVENT,
-      upcomingEvent: EVENT,
-    }),
-    settled: z.strictObject({ player: PAUSED_PLAYER, request: REQUEST, playedEvent: EVENT }),
-  }),
   'own-directory-identity': z.strictObject({
     identity: z.strictObject({
       sourcePlayerRef: z.string(),
@@ -182,26 +136,6 @@ const INSTANCE_SCHEMAS = {
     secondDay: z.iso.date(),
     lateEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
     earlyEntry: z.strictObject({ id: z.int(), messageKey: z.string() }),
-  }),
-  'own-lot2-event-everywhere': z.strictObject({
-    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
-    otherPlayer: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
-    event: z.strictObject({ id: z.int(), description: z.string() }),
-    otherEvent: z.strictObject({ id: z.int(), description: z.string() }),
-    firstArticle: z.strictObject({ id: z.int(), title: z.string() }),
-    sharedArticle: z.strictObject({ id: z.int(), title: z.string() }),
-    alertSheet: z.strictObject({ id: z.int() }),
-    trackedCase: z.strictObject({ id: z.int(), caseId: z.int() }),
-    oldMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
-    recentMessage: z.strictObject({ id: z.int(), telegramMessageId: z.int() }),
-  }),
-  'own-player-detected-block': z.strictObject({
-    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
-    eventType: z.strictObject({ id: z.string(), name: z.string() }),
-    exposure: z.strictObject({ articleCount: z.int(), windowDays: z.int() }),
-    modelEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
-    dismissedEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
-    ownEvent: z.strictObject({ id: z.int() }),
   }),
   'own-player-to-delete': z.strictObject({
     player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
@@ -268,6 +202,7 @@ const INSTANCE_SCHEMAS = {
     research: z.strictObject({ id: z.string(), name: z.string() }),
     calendarDerived: z.strictObject({ id: z.string(), name: z.string() }),
   }),
+  ...LOT2_INSTANCE_SCHEMAS,
 };
 
 // What each per-caller scenario answers, by name, and the schema of each answer as a plain
