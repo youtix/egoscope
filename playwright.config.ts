@@ -13,7 +13,7 @@ import {
   sweepsServerUrl,
 } from './e2e/fixtures/hermetic-server';
 import { ACCOUNT_JOURNEYS_MATCH } from './scripts/account-journeys';
-import { entriesOfGroup } from './scripts/e2e-groups';
+import { entriesOfGroup, shardOf } from './scripts/e2e-groups';
 
 import type { SessionOptions } from './e2e/fixtures/test';
 
@@ -21,8 +21,9 @@ import type { SessionOptions } from './e2e/fixtures/test';
 // cores. CI runners are dedicated, so CI keeps Playwright's default.
 const isCi = process.env['CI'] === 'true';
 
-// The group of projects that this job of CI runs, with its servers (scripts/e2e-groups.ts):
-// unset, every project runs, against every server.
+// The group of projects that this runner of CI runs, whole or by its share of the spec files,
+// with the servers of the group (scripts/e2e-groups.ts): unset, every project runs, against
+// every server.
 const group = process.env['EGOSCOPE_E2E_GROUP'];
 
 // Each spec runs on the server of its own lot only.
@@ -63,6 +64,7 @@ export default defineConfig<SessionOptions>({
   testMatch: '**/*.spec.ts',
   forbidOnly: true,
   retries: 0,
+  shard: shardOf(group),
   ...(!isCi && { workers: '50%' }),
   // The report, its trace viewer included, and the traces and screenshots of the
   // failed tests go under reports/, which no tool reads, like every other report.
