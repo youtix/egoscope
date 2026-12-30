@@ -305,6 +305,21 @@ describe('collectAnswers', () => {
     ]);
   });
 
+  it('[DET-22] [CL-DET-03] numbers one answer by the submissions of the cycle of each part it serves', async () => {
+    const parts = [partOf(1, WEXLEY, 1), MARLOWE_PART] as const;
+    const usable = answerOf({ [WEXLEY]: told('First.'), [MARLOWE]: told('Other.') });
+    const run = await classify(parts, [answered(usable)]);
+
+    expect(run).toStrictEqual({
+      outcomes: [
+        servedBy(WORKERS_AI_ID, 2, [parts[0], 'First.']),
+        servedBy(WORKERS_AI_ID, 1, [parts[1], 'Other.']),
+      ],
+      end: 'ok',
+      called: ['workersAi'],
+    });
+  });
+
   it('[DET-22] [CL-DET-03] submits nothing more once the part without an answer has used its own submissions', async () => {
     const parts = [partOf(1, WEXLEY, 1), MARLOWE_PART];
     const usable = answered(answerOf({ [MARLOWE]: told('Other.') }));
