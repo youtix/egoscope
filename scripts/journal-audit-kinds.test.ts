@@ -28,7 +28,10 @@ async function openAudit() {
   vi.stubEnv('BACKUP_ENCRYPTION_KEY', Buffer.alloc(32, 3).toString('base64'));
   vi.stubGlobal(PROCESS_FAKE, undefined);
   vi.resetModules();
-  const audit = await import('./journal-audit');
+  const audit = {
+    ...(await import('./journal-audit')),
+    ...(await import('./journal-audit-operations')),
+  };
   const clock = fixedClock(audit.AUDIT_START);
   onTestFinished(installFakeClock(clock));
   const database = await createTestDatabase();
@@ -48,8 +51,8 @@ describe('the kinds of entries of the journal', () => {
     '[TRV-41] finds each kind of entry of the application where its standing says it is proven',
     { timeout: DATABASE_TEST_TIMEOUT_MS },
     async () => {
-      const { runOperations, world } = await openAudit();
-      const written = await runOperations(world);
+      const { WHOLE_AUDIT, runOperations, world } = await openAudit();
+      const written = await runOperations(world, WHOLE_AUDIT);
       const produced = new Set([...written.values()].flat().map(({ messageKey }) => messageKey));
 
       expect(kindsAtOdds(produced)).toStrictEqual([]);
@@ -58,10 +61,10 @@ describe('the kinds of entries of the journal', () => {
 
   it('[TRV-41] names a kind that the audit produced and the record does not hold, or holds otherwise', () => {
     expect(
-      kindsAtOdds(new Set([...LISTED, 'kind_without_standing', 'import_saved'])),
+      kindsAtOdds(new Set([...LISTED, 'kind_without_standing', 'player_added'])),
     ).toStrictEqual([
       { messageKey: 'kind_without_standing', problem: 'produced_but_not_listed' },
-      { messageKey: 'import_saved', problem: 'produced_but_not_listed' },
+      { messageKey: 'player_added', problem: 'produced_but_not_listed' },
     ]);
   });
 

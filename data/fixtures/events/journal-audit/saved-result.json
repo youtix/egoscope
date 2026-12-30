@@ -1,0 +1,41 @@
+{
+  "result": {
+    "format": "egoscope-backtest",
+    "format_version": "1.0",
+    "covered_types": ["media-storm"],
+    "covered_period": { "start": "2023-10-24", "end": "2026-11-08" },
+    "events": [
+      {
+        "event_type": "media-storm",
+        "public_date": "2025-02-12",
+        "description": "A vintharrow remark after practice led the sports shows for two days.",
+        "sources": [
+          {
+            "url": "https://daily.example.org/saxomire-remark",
+            "outlet": "Lurkenfeld Courier",
+            "title": "The brestomay remark, from start to finish",
+            "publication_date": "2025-02-12"
+          }
+        ],
+        "context": { "injury_return": "no", "game_stakes": "normal" },
+        "confidence": "high"
+      }
+    ],
+    "unverified_leads": [
+      {
+        "event_type": "media-storm",
+        "approximate_period": "March 2025",
+        "description": "A quoldane quarrel in the locker room was mentioned once, with no source."
+      }
+    ],
+    "limitations": ["The dovrennick archives could not be read."]
+  },
+  "markers": {
+    "saved description": "vintharrow",
+    "saved unverified lead": "quoldane",
+    "saved limitation": "dovrennick",
+    "saved source title": "brestomay",
+    "saved source outlet": "lurkenfeld",
+    "saved source link": "saxomire"
+  }
+}
