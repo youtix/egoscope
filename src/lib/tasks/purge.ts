@@ -18,6 +18,7 @@ import { purgeValueVersions } from '@/lib/sensitivity';
 import { userDay } from '@/lib/time';
 
 import { pruneBackupFiles, purgeLedger, remindExport } from './purge-backups';
+import { lot2PurgeSteps } from './purge-lot2';
 
 import type { Transaction } from '@/lib/db';
 import type { ChunkOutcome, TaskContext } from '@/lib/scheduler';
@@ -25,13 +26,15 @@ import type { EpochMs } from '@/lib/time';
 
 /**
  * What the steps keep: `journal.retentionDays` before `now`, the owner's days in `timeZone`;
- * and the pass that they run in, whose facts an incident they open emits.
+ * the pass that they run in, whose facts an incident they open emits; and `taskRunId`, the run
+ * whose entries a step writes.
  */
 type Retention = Readonly<{
   now: EpochMs;
   retentionDays: number;
   timeZone: string;
   passId: string;
+  taskRunId: number;
 }>;
 
 /** One step of the purge, in its transaction: the number of rows it deleted. */
@@ -55,7 +58,7 @@ async function sampleDatabaseSize(tx: Transaction, retention: Retention): Promis
   return 0;
 }
 
-// The steps, in their order (module map §4 `purge`, §8 step 8).
+// The steps of Lot 1, in their order (module map §4 `purge`, §8 step 8).
 const STEPS: readonly (PurgeStep | ServiceStep)[] = [
   // Journal entries past the retention, except those tied to an open incident (TRV-48).
   purgeJournal,
@@ -83,7 +86,12 @@ const STEPS: readonly (PurgeStep | ServiceStep)[] = [
   purgeLedger,
   // The export reminder, once `backups.exportReminderDays` have passed (TRV-54, CL-TRV-22).
   remindExport,
-  // Last, so that it measures the database after every deletion.
+];
+
+/** The steps of this build, in their order: the Lot 1 steps, then the Lot 2 ones while Lot 2 is active, then the day's size sample, which measures the database after every deletion. */
+const stepsOfBuild = (): readonly (PurgeStep | ServiceStep)[] => [
+  ...STEPS,
+  ...lot2PurgeSteps(),
   sampleDatabaseSize,
 ];
 
@@ -115,7 +123,8 @@ const moreAfter = (progress: Progress, deleted: number): ChunkOutcome => ({
  */
 export async function purge(context: TaskContext): Promise<ChunkOutcome> {
   const progress = progressOf(context.cursor);
-  const step = STEPS[progress.step];
+  const steps = stepsOfBuild();
+  const step = steps[progress.step];
   if (step === undefined) {
     throw new Error(`The purge has no step ${String(progress.step)} to resume from.`);
   }
@@ -132,8 +141,9 @@ export async function purge(context: TaskContext): Promise<ChunkOutcome> {
         retentionDays: params.get('journal.retentionDays'),
         timeZone: params.get('display.timeZone'),
         passId: context.passId,
+        taskRunId: context.runId,
       }));
-    if (progress.step + 1 < STEPS.length) {
+    if (progress.step + 1 < steps.length) {
       return moreAfter(progress, deleted);
     }
     if (deleted > 0) {
