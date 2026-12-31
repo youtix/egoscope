@@ -2,7 +2,7 @@
 // on the page of the player. The save asks for that work itself, so the first look may find it
 // done; the component tests of the summary and of the player's page prove its states in progress.
 import { expect } from '../fixtures/test';
-import { tickUntil } from './ticks';
+import { tickUntil } from '../fixtures/ticks';
 
 import type { Page } from '@playwright/test';
 

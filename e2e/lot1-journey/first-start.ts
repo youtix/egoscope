@@ -2,7 +2,7 @@
 // source. Before that read and after it, the list of the players is empty, and Home invites the
 // owner to add one: a full player directory follows nobody.
 import { expect } from '../fixtures/test';
-import { tickUntil } from './ticks';
+import { tickUntil } from '../fixtures/ticks';
 
 import type { Page } from '@playwright/test';
 

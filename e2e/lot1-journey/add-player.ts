@@ -1,7 +1,7 @@
 // The addition of a player, as the owner makes it: their identity confirmed in the statistics
 // source, then their birthday, which the source gives only at its next daily update.
 import { expect } from '../fixtures/test';
-import { tickUntil } from './ticks';
+import { tickUntil } from '../fixtures/ticks';
 
 import type { Page } from '@playwright/test';
 

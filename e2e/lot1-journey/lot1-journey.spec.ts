@@ -4,6 +4,7 @@
 // alone: the owner and the scheduler write everything else. The clocks are fixed, so that it
 // reads the same season of the invented league on any date.
 import { expect, test } from '../fixtures/test';
+import { startClocks } from '../fixtures/ticks';
 import { addPlayer } from './add-player';
 import { setLeagueBaseline } from './baseline-setting';
 import { readFirstStart } from './first-start';
@@ -11,11 +12,14 @@ import { importResult } from './import-result';
 import { readResults } from './read-results';
 import { requestBacktest } from './request-backtest';
 import { runScheduledWork } from './scheduled-work';
-import { startClocks } from './ticks';
 import { validateTypes } from './validate-types';
 
 import type { Page } from '@playwright/test';
 
+// Half an hour after the last refresh of the invented league, in the middle of its third season,
+// and an hour before the next daily update of the statistics, at 15:00 in Paris: the ticks of
+// the whole journey stay under that hour, since that update fills the birthdays by itself.
+const JOURNEY_STARTS_AT = '2026-11-08T13:00:00Z';
 // The time of the whole journey, every screen of it checked by the accessibility watch.
 const MINUTE_MS = 60_000;
 // The fixed part: its screens but those of the import, a minute and a half on a busy machine.
@@ -68,7 +72,7 @@ test.describe('the Lot 1 journey', () => {
     page,
   }) => {
     test.setTimeout(WHOLE_JOURNEY_MS);
-    await startClocks(page);
+    await startClocks(page, JOURNEY_STARTS_AT);
     const bar = page.getByRole('navigation').getByRole('link');
 
     await test.step('opens the app for the first time', async () => readFirstStart(page));
