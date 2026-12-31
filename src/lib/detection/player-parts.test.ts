@@ -150,7 +150,7 @@ describe('moveEventToPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     overrides: Partial<NewClassificationFactRow> = {},
   ) => insertClassificationFact(db, { classificationResultId, overrides });
 
-  /** A fact of the result that attached the article of the part to the event. */
+  /** A fact of the result that attached the article of the part to the event `playerEventId`. */
   const attachedFact = async (
     { articleId }: ArticlePartRow,
     ofResult: ClassificationResultRow,
@@ -158,6 +158,17 @@ describe('moveEventToPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   ) => {
     const row = await fact(ofResult, ATTACHED);
     await insertArticleAttachment(db, { articleId, playerEventId, classificationFactId: row.id });
+    return row;
+  };
+
+  /** A fact of the result attached to the other event, though it designates the corrected one. */
+  const attachedElsewhere = async (
+    { articleId }: ArticlePartRow,
+    ofResult: ClassificationResultRow,
+  ) => {
+    const row = await fact(ofResult, { ...ATTACHED, ...designating(eventId) });
+    const attachment = { articleId, playerEventId: otherEventId, classificationFactId: row.id };
+    await insertArticleAttachment(db, attachment);
     return row;
   };
 
@@ -271,13 +282,15 @@ describe('moveEventToPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     },
   );
 
-  it('[DET-47] [DET-53] leaves the facts about anything else in the former part, under one result of the same provenance', async () => {
+  it('[DET-47] [DET-53] leaves the facts about anything else in the former part, under one result of the same provenance and mark', async () => {
     const { formerPart, moved, attaching } = await attachedArticle({
       classifiedAt: hoursBefore(5),
       attemptNumber: 2,
       validatedTypes: [{ eventTypeId: 'media-storm', sheetVersion: 4 }],
+      // An earlier correction, whose mark the result left behind keeps.
+      playerCorrectedAt: hoursBefore(3),
     });
-    const elsewhere = await attachedFact(formerPart, moved, otherEventId);
+    const elsewhere = await attachedElsewhere(formerPart, moved);
     const linked = await fact(moved, LINKED);
     // Facts of the same result that concern the event go with it.
     const designates = await fact(moved, designating(eventId));
@@ -344,12 +357,7 @@ describe('moveEventToPlayer', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       classifiedAt: hoursBefore(2),
     });
     const current = await result(formerPart);
-    const elsewhere = await fact(current, { ...ATTACHED, ...designating(eventId) });
-    await insertArticleAttachment(db, {
-      articleId: formerPart.articleId,
-      playerEventId: otherEventId,
-      classificationFactId: elsewhere.id,
-    });
+    const elsewhere = await attachedElsewhere(formerPart, current);
     await move();
     const after = await rows();
     expect(after.results).toStrictEqual([movedTo(moved, after.parts[1]?.id), current]);

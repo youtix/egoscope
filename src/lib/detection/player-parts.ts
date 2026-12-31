@@ -131,8 +131,8 @@ async function receivingPart(
 /**
  * Leaves in the former player's part the facts of the attaching result that do not concern
  * the event, under a copy of the result, its provenance and mark as they stood (DET-53).
- * The facts keep their rows, which attachments name. Gives the copy, or null when every fact
- * concerns the event.
+ * A fact attached to another event stays, even one that designates this event (CL-DET-03).
+ * The facts keep their rows, which attachments name. Gives the copy, or null when none stays.
  */
 async function splitOtherFacts(
   tx: Transaction,
@@ -142,6 +142,7 @@ async function splitOtherFacts(
   const facts = await tx
     .select({
       id: classificationFacts.id,
+      outcome: classificationFacts.outcome,
       designatedEventId: classificationFacts.designatedEventId,
       supersededIntoEventId: classificationFacts.supersededIntoEventId,
     })
@@ -150,8 +151,8 @@ async function splitOtherFacts(
   const others = facts.filter(
     (fact) =>
       fact.id !== factId &&
-      fact.designatedEventId !== eventId &&
-      fact.supersededIntoEventId !== eventId,
+      (fact.outcome === 'attached' ||
+        (fact.designatedEventId !== eventId && fact.supersededIntoEventId !== eventId)),
   );
   if (others.length === 0) {
     return null;
