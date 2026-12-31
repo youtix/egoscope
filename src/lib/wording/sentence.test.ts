@@ -459,6 +459,7 @@ describe('fixed sentences', () => {
         'interface.correctionWithValues',
         'interface.datedValue',
         'crossCutting.statusRestoredFileOf',
+        'crossCutting.installationCheckFeedFailed',
       ]);
     });
 
