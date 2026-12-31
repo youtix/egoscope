@@ -23,6 +23,12 @@ export const NAMED_PLAYER = z.strictObject({ id: z.uuid(), name: z.string() });
 const PAUSED_PLAYER = NAMED_PLAYER.extend({ status: z.literal('paused') });
 const REQUEST = z.strictObject({ id: z.int(), reference: z.string() });
 const EVENT = z.strictObject({ id: z.int(), description: z.string() });
+// An occurrence that the answer of `own-type-occurrences` repeats.
+const OCCURRENCE = z.strictObject({
+  outlet: z.string(),
+  title: z.string(),
+  justification: z.string(),
+});
 
 /** What each Lot 2 per-caller scenario answers, by name: one schema per scenario. */
 export const LOT2_INSTANCE_SCHEMAS = {
@@ -89,5 +95,15 @@ export const LOT2_INSTANCE_SCHEMAS = {
     modelEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
     dismissedEvent: z.strictObject({ id: z.int(), confidence: z.int() }),
     ownEvent: z.strictObject({ id: z.int() }),
+  }),
+  'own-type-occurrences': z.strictObject({
+    player: z.strictObject({ id: z.uuid(), name: z.string(), status: z.literal('paused') }),
+    first: z.strictObject({
+      id: z.string(),
+      name: z.string(),
+      originating: OCCURRENCE,
+      ordinary: OCCURRENCE,
+    }),
+    second: z.strictObject({ id: z.string(), name: z.string(), originating: OCCURRENCE }),
   }),
 };
