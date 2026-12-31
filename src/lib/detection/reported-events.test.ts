@@ -89,11 +89,11 @@ describe('the events that reported facts matched', { timeout: DATABASE_TEST_TIME
     return event.id;
   };
 
-  /** A source of the event at `position`, citing `cleanedUrl`. */
+  /** A source of the event at `position`: `cleanedUrl`, published with a tracking parameter. */
   const cite = async (playerEventId: number, cleanedUrl: string, position = 1) =>
     insertEventSource(db, {
       playerEventId,
-      overrides: { position, url: cleanedUrl, cleanedUrl },
+      overrides: { position, url: `${cleanedUrl}?utm_campaign=spring`, cleanedUrl },
     });
 
   /** The matched events of the answers of each listed article. */
