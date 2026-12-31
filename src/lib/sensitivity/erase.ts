@@ -1,17 +1,12 @@
 import 'server-only';
 
-import { and, arrayContained, arrayContains, asc, eq, lt, sql } from 'drizzle-orm';
+import { and, arrayContained, arrayContains, eq, lt, sql } from 'drizzle-orm';
 
-import {
-  caseHistoryEntries,
-  caseReviewFlags,
-  cases,
-  events,
-  games,
-  recalculationJobs,
-} from '@/lib/db';
+import { caseHistoryEntries, caseReviewFlags, cases, events, recalculationJobs } from '@/lib/db';
 
-import type { CaseRow } from './types';
+import { rebuiltCaseOf } from './rebuilt-case';
+
+import type { RebuiltCase } from './rebuilt-case';
 import type { Transaction } from '@/lib/db';
 import type { CaseId } from '@/lib/stats-engine';
 
@@ -49,47 +44,22 @@ const REBUILDING_CAUSES: ReadonlySet<ErasureCause> = new Set([
   'restore_reapplication',
 ]);
 
-/** The earliest-recorded event of the case, with what its case's origin depends on. */
-async function earliestEventOf(tx: Transaction, caseId: CaseId) {
-  const [earliest] = await tx
-    .select({
-      id: events.id,
-      origin: events.origin,
-      // Compared in the database, whose instants are finer than a JavaScript date.
-      isBeforeDerivedGame: sql<boolean>`coalesce(${events.createdAt} < ${games.scheduledStartAt}, false)`,
-    })
-    .from(events)
-    .leftJoin(games, eq(games.id, events.derivedGameId))
-    .where(eq(events.caseId, caseId))
-    .orderBy(asc(events.createdAt), asc(events.id))
-    .limit(1);
-  return earliest;
-}
-
-type EarliestEvent = NonNullable<Awaited<ReturnType<typeof earliestEventOf>>>;
-
-/**
- * The origin that a case takes from its first-recorded event (SUI-05, SUI-07, CL-VUE-13):
- * tracked for a detected event, and for a calendar-derived one created before its game's
- * scheduled start; historical otherwise.
- */
-function caseOriginOf({ origin, isBeforeDerivedGame }: EarliestEvent): CaseRow['origin'] {
-  const isTracked = origin === 'detected' || (origin === 'calendar' && isBeforeDerivedGame);
-  return isTracked ? 'tracked' : 'historical';
-}
-
 /**
  * Rebuilds the case as if the erased event had never been recorded (CL-SUI-17): the origin
  * and creation instant of its earliest-recorded remaining event, and none of its history
  * rows or review flags from before that instant. Its manual decisions stay, and it writes no
  * history row: the recalculation that follows records any change.
  */
-async function rebuild(tx: Transaction, caseId: CaseId, earliest: EarliestEvent): Promise<void> {
+async function rebuild(
+  tx: Transaction,
+  caseId: CaseId,
+  { earliestEventId, origin }: RebuiltCase,
+): Promise<void> {
   await tx
     .update(cases)
     .set({
-      origin: caseOriginOf(earliest),
-      createdAt: sql`(select ${events.createdAt} from ${events} where ${events.id} = ${earliest.id})`,
+      origin,
+      createdAt: sql`(select ${events.createdAt} from ${events} where ${events.id} = ${earliestEventId})`,
     })
     .where(eq(cases.id, caseId));
   const createdAt = sql`(select ${cases.createdAt} from ${cases} where ${cases.id} = ${caseId})`;
@@ -143,12 +113,12 @@ export async function eraseEventData(
   if (locked === undefined) {
     return;
   }
-  const earliest = await earliestEventOf(tx, caseId);
-  if (earliest === undefined) {
+  const rebuilt = await rebuiltCaseOf(tx, caseId, null);
+  if (rebuilt === null) {
     // No event names the case any more, so its events' restrict key lets it go.
     await tx.delete(cases).where(eq(cases.id, caseId));
   } else if (REBUILDING_CAUSES.has(cause)) {
-    await rebuild(tx, caseId, earliest);
+    await rebuild(tx, caseId, rebuilt);
   }
 }
 
