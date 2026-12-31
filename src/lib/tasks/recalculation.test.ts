@@ -3,25 +3,38 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
   boxScores,
+  cases,
   createTestDatabase,
+  events,
   games,
   journalEntries,
+  notificationMessageFacts,
+  notificationMessages,
   recalculationJobs,
+  regroupingExits,
   serveTestDatabase,
   taskRuns,
+  trackedCaseDecisions,
 } from '@/lib/db';
-import { nextDueAt, requestFullRecalculation } from '@/lib/sensitivity';
+import { nextDueAt, requestFullRecalculation, requestRecalculation } from '@/lib/sensitivity';
 import { statsSource } from '@/lib/stats-source';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertAwaitingCase,
   insertBoxScores,
+  insertCalendarCase,
   insertEventSource,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
   insertLeagueSeason,
+  insertMessageFact,
+  insertNotificationMessage,
   insertPlayer,
   insertRequest,
+  insertTrackedCase,
+  insertTrackedDecision,
   MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
@@ -60,6 +73,11 @@ const PERIOD = [{ eventTypeId: MEDIA_STORM, startOn: '2023-10-24', endOn: '2025-
 const STORM_COUNT = 2;
 const PASS = '00000000-0000-4000-8000-000000000004';
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
+// A case whose game is played and whose statistics are not in: a measured game, no gap.
+const PENDING = { status: 'awaiting_game', statusReason: 'statistics_pending' } as const;
+const RESULT = 'tracked_game_result';
+// What a player with fewer games than a test reads would give, which fails that test.
+const NOT_PLAYED = { id: 0, day: '', start: new Date(T) };
 
 /**
  * A database of the test's own, at the clock T, with the media storm, the season's games and
@@ -167,6 +185,74 @@ const endsOf = async (db: Database) => {
   return rows.map(({ params }) => params);
 };
 
+/** The handler of a build that serves the lot `lot`, which `@/lib/env` reads once. */
+async function handlerOfLot(lot: '1' | '2') {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  return import('./recalculation');
+}
+
+/**
+ * A birthday's tracked case, measured at the player's first game of the season, with a
+ * decision of the owner's, whose calendar event then moves to the next game, where another
+ * tracked case stands; a job of the player is requested, so that the next run empties the
+ * birthday's case into that other one.
+ */
+async function birthdayRegrouping() {
+  onTestFinished(installFakeClock(fixedClock(T)));
+  const created = await createTestDatabase();
+  onTestFinished(created.close);
+  const { db } = created;
+  await insertLeagueSeason(db, SEASON);
+  const { id: playerId } = await insertPlayer(db, { source: 'p01' });
+  await insertBoxScores(db, { playerId, source: 'p01', season: SEASON });
+  const played = await db
+    .select({ id: games.id, day: games.gameDayOn, start: games.scheduledStartAt })
+    .from(boxScores)
+    .innerJoin(games, eq(games.id, boxScores.gameId))
+    .where(eq(boxScores.playerId, playerId))
+    .orderBy(asc(games.scheduledStartAt))
+    .limit(2);
+  const [measured = NOT_PLAYED, next = NOT_PLAYED] = played;
+  const birthday = await insertCalendarCase(db, {
+    playerId,
+    derivedGameId: measured.id,
+    createdAt: toEpochMs(measured.start.getTime() - DAY_MS),
+  });
+  await db
+    .update(cases)
+    .set({ measuredGameId: measured.id, ...PENDING })
+    .where(eq(cases.id, birthday.case.id));
+  const tracked = await insertTrackedCase(db, { caseId: birthday.case.id });
+  const decision = await insertTrackedDecision(db, { trackedCaseId: tracked.id });
+  const surviving = await insertAwaitingCase(db, {
+    playerId,
+    overrides: { ...PENDING, eventTypeId: BIRTHDAY, measuredGameId: next.id },
+  });
+  const into = await insertTrackedCase(db, { caseId: surviving.id });
+  // The birthday's derivation moves it to the next game, whose case the core keeps.
+  await db
+    .update(events)
+    .set({ derivedGameId: next.id, referenceDateOn: next.day })
+    .where(eq(events.id, birthday.event.id));
+  const scope = { kind: 'event_or_case_change', playerIds: [playerId] } as const;
+  await db.transaction(async (tx) => requestRecalculation(tx, scope, 'event_corrected_or_removed'));
+  return {
+    db,
+    emptiedCaseId: birthday.case.id,
+    eventId: birthday.event.id,
+    survivingCaseId: surviving.id,
+    decisionId: decision.id,
+    intoTrackedCaseId: into.id,
+  };
+}
+
+const caseIdsOf = async (db: Database) =>
+  db.select({ id: cases.id }).from(cases).orderBy(asc(cases.id));
+
+const exitsOf = async (db: Database) =>
+  db.select({ playerEventId: regroupingExits.playerEventId }).from(regroupingExits);
+
 /** A reaction that does nothing, to tell the list that carries it from the empty one. */
 const spy = vi.fn<RegroupingReactions>();
 
@@ -247,19 +333,16 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await expect(nextDueAt(db, T)).resolves.toBeNull();
   });
 
-  it('[CL-SUI-16] [TRV-30] gives the regrouping reactions of Lot 2 only while the build serves Lot 2', async () => {
-    vi.resetModules();
-    vi.stubEnv('EGOSCOPE_LOT', '1');
-    const lot1 = await import('./recalculation');
+  it('[CL-SUI-16] gives the regrouping reactions of Lot 2, of notifications then of tracking, only while the build serves Lot 2', async () => {
+    const lot1 = await handlerOfLot('1');
     expect([lot1.regroupingReactions([spy]), lot1.regroupingReactions()]).toStrictEqual([[], []]);
 
-    vi.resetModules();
-    vi.stubEnv('EGOSCOPE_LOT', '2');
-    const lot2 = await import('./recalculation');
-    // The two slots of module map 1.10 are empty until the Lot 2 task fills them.
+    const lot2 = await handlerOfLot('2');
+    const notifications = await import('@/lib/notifications');
+    const tracking = await import('@/lib/tracking');
     expect([lot2.regroupingReactions([spy]), lot2.regroupingReactions()]).toStrictEqual([
       [spy],
-      [],
+      [notifications.moveCaseReferences, tracking.moveCaseReferences],
     ]);
   });
 
@@ -321,4 +404,59 @@ describe('the recalculation task handler', { timeout: DATABASE_TEST_TIMEOUT_MS }
   });
 
   // Lot 2 reactions: the tests of the regrouping reactions that the Lot 2 task adds (module map 1.10).
+  it('[SUI-17] [CL-SUI-16] [CL-SUI-10] saves, in a Lot 2 build, what an emptied case carries when a run regroups it: its result fact, its regrouping exit and its decision', async () => {
+    const birthday = await birthdayRegrouping();
+    const { db, survivingCaseId } = birthday;
+    const message = await insertNotificationMessage(db, { overrides: { kind: RESULT } });
+    await insertMessageFact(db, { message, overrides: { caseId: birthday.emptiedCaseId } });
+    const lot2 = await handlerOfLot('2');
+
+    await expect(lot2.runRecalculation(await contextOf(db, LATER))).resolves.toStrictEqual({
+      kind: 'done',
+      result: 'succeeded',
+    });
+
+    await expect(caseIdsOf(db)).resolves.toStrictEqual([{ id: survivingCaseId }]);
+    await expect(
+      db
+        .select({
+          messageId: notificationMessageFacts.messageId,
+          caseId: notificationMessageFacts.caseId,
+          status: notificationMessages.status,
+        })
+        .from(notificationMessageFacts)
+        .innerJoin(
+          notificationMessages,
+          eq(notificationMessages.id, notificationMessageFacts.messageId),
+        ),
+    ).resolves.toStrictEqual([
+      { messageId: message.id, caseId: survivingCaseId, status: 'to_send' },
+    ]);
+    await expect(exitsOf(db)).resolves.toStrictEqual([{ playerEventId: birthday.eventId }]);
+    await expect(
+      db
+        .select({
+          id: trackedCaseDecisions.id,
+          trackedCaseId: trackedCaseDecisions.trackedCaseId,
+        })
+        .from(trackedCaseDecisions),
+    ).resolves.toStrictEqual([
+      { id: birthday.decisionId, trackedCaseId: birthday.intoTrackedCaseId },
+    ]);
+  });
+
+  it('[CL-SUI-16] reacts to nothing in a Lot 1 build: the run empties the case, which goes, and records no regrouping exit', async () => {
+    const birthday = await birthdayRegrouping();
+    const lot1 = await handlerOfLot('1');
+
+    await expect(lot1.runRecalculation(await contextOf(birthday.db, LATER))).resolves.toStrictEqual(
+      {
+        kind: 'done',
+        result: 'succeeded',
+      },
+    );
+
+    await expect(caseIdsOf(birthday.db)).resolves.toStrictEqual([{ id: birthday.survivingCaseId }]);
+    await expect(exitsOf(birthday.db)).resolves.toStrictEqual([]);
+  });
 });
