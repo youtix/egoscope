@@ -63,6 +63,15 @@ export {
   requeueProposalArticles,
 } from './proposals';
 // owner-actions.ts: classifyManually, requestReclassification, rescue, markNotSameFact, moveReferenceDateEarlier, liftDatingToVerify
+// owner-preview.ts: previewOwnerClassification
+export { previewOwnerClassification } from './owner-preview';
+export type {
+  JoinableEvent,
+  OwnerClassificationChoice,
+  OwnerClassificationPreview,
+  OwnerPreviewRefusal,
+  ReportedEvent,
+} from './owner-preview';
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
 // runs.ts: purgeExpiredRuns, addRunCounters and runs, the detection journal; qualityIndicators sits
@@ -79,7 +88,7 @@ export { dismissalRateByBand } from './confidence-bands';
 export type { BandDismissals, ConfidenceBand } from './confidence-bands';
 export { qualityIndicators } from './quality-indicators';
 export type { DismissalCount, ModelIndicators } from './quality-indicators';
-// queries.ts: notRelevant, articleFate, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
+// queries.ts: notRelevant, articleFate, instructions, detectedEvents, detectedEventDetail, previewDismissal
 // instructions sits in queries.ts, detectedEvents and detectedEventDetail in
 // detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size
 export { instructions } from './queries';
