@@ -19,6 +19,7 @@ const NOT_FOUND = { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' };
 const AT = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
 const DAY = '2026-11-18';
 const NO_PARAMS = Promise.resolve({});
+const MINUTE_MS = 60_000;
 
 /** The detection journal of a build that serves `lot`, for a signed-in owner. */
 async function pageOfLot(lot: '1' | '2') {
@@ -79,6 +80,58 @@ describe('DetectionJournalPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(within(runs).getByText('Event detection, started Wed 18 Nov 2026, 01:30')).toBeVisible();
     expect(within(runs).getByText('1,250')).toBeVisible();
     expect(screen.getByRole('heading', { level: 3, name: 'No indicator to show' })).toBeVisible();
+  });
+
+  it('[IHM-18] [IHM-56] says that a page past the last one has no run, with and without a period that holds runs', async () => {
+    onTestFinished(installFakeClock(fixedClock(AT)));
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    for (const minutesBefore of [2, 1, 0]) {
+      const startedAt = new Date(AT - minutesBefore * MINUTE_MS);
+      const run = await insertCollectionRun(database.db, {
+        overrides: { taskKey: 'detection', dueAt: startedAt, startedAt },
+      });
+      await insertDetectionRun(database.db, { taskRunId: run.id });
+    }
+    const DetectionJournalPage = await pageOfLot('2');
+    getDb.mockResolvedValue({ ok: true, db: database.db });
+    const cases = [
+      [{}, '/collection/detection-journal?from=&to=&page=1'],
+      [{ from: DAY, to: DAY }, `/collection/detection-journal?from=${DAY}&to=${DAY}&page=1`],
+    ] as const;
+
+    for (const [period, href] of cases) {
+      // The premise: the same read lists the three runs on its first page.
+      const { unmount: leaveFirstPage } = render(
+        await DetectionJournalPage({ params: NO_PARAMS, searchParams: Promise.resolve(period) }),
+      );
+      const runs = screen.getByRole('list', { name: 'Detection runs' });
+      expect(
+        within(runs)
+          .getAllByText(/^Event detection, started /u)
+          .map((title) => title.textContent),
+      ).toStrictEqual([
+        'Event detection, started Wed 18 Nov 2026, 01:30',
+        'Event detection, started Wed 18 Nov 2026, 01:29',
+        'Event detection, started Wed 18 Nov 2026, 01:28',
+      ]);
+      leaveFirstPage();
+
+      const { unmount } = render(
+        await DetectionJournalPage({
+          params: NO_PARAMS,
+          searchParams: Promise.resolve({ ...period, page: '9' }),
+        }),
+      );
+
+      expect(screen.getByRole('heading', { level: 2, name: 'This page has no run' })).toBeVisible();
+      expect(screen.getByRole('link', { name: 'Go to the first page' })).toHaveAttribute(
+        'href',
+        href,
+      );
+      expect(screen.queryByText(/Detection has not run yet/u)).not.toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('stops at the redirect of the guard, before it reads anything', async () => {

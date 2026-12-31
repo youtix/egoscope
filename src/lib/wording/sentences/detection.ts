@@ -19,6 +19,8 @@ export const detectionSentences = {
   journalNoRunMatches: 'No run started in this period: clear the filters to see every run.',
   journalNothingRun:
     'Detection has not run yet: each run of the detection or of the queue resumption adds an entry.',
+  journalPageWithoutRun: 'This page has no run',
+  journalPageWithoutRunReason: 'The list of runs ends before this page.',
   journalRunStarted: '{task}, started {at}',
   perArticle: 'Per article',
   articlesReceived: 'Articles received',
@@ -51,6 +53,12 @@ export const detectionSentences = {
   noPeriodChosen: 'No period chosen',
   indicatorsNeedPeriod:
     'Choose the first and the last day of a period to see the quality indicators of the detection.',
+  noLastDayChosen: 'No last day chosen',
+  indicatorsNeedLastDay:
+    'Choose the last day of the period as well to see the quality indicators of the detection.',
+  noFirstDayChosen: 'No first day chosen',
+  indicatorsNeedFirstDay:
+    'Choose the first day of the period as well to see the quality indicators of the detection.',
   noIndicator: 'No indicator to show',
   noIndicatorInPeriod:
     'Nothing was detected, dismissed, corrected, rescued or proposed in this period: choose another period.',

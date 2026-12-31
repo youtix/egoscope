@@ -1,12 +1,13 @@
 import { paths } from '@/lib/navigation';
 import { formatZoneName, formatZoneStatement } from '@/lib/time';
-import { EmptyState, PagedList, PageHeader, Pagination } from '@/lib/ui';
+import { EmptyState, LinkButton, PagedList, PageHeader, Pagination } from '@/lib/ui';
 import { formatCount, sentence } from '@/lib/wording';
 
 import { FIRST_PAGE, pageHref, PARAMS } from './params';
 import { QualityIndicators } from './quality-indicators';
 import { RunEntry } from './run-entry';
 
+import type { JournalAddress } from './params';
 import type { DetectionJournalScreen } from './queries';
 import type { FilterField } from '@/lib/ui';
 import type { ReactNode } from 'react';
@@ -23,6 +24,38 @@ function periodField(screen: DetectionJournalScreen): FilterField {
     from: { name: PARAMS.from, label: sentence('interface.periodFirstDay'), value: values.from },
     to: { name: PARAMS.to, label: sentence('interface.periodLastDay'), value: values.to },
   };
+}
+
+/**
+ * Why the list of runs is empty, and what fills it (IHM-56): past the last page, the list
+ * says so and links to the first one, the period kept (IHM-18); on the first page, it
+ * blames the days that apply, or says that detection has not run yet.
+ */
+function EmptyJournal({ address }: Readonly<{ address: JournalAddress }>): ReactNode {
+  const { page, period, values } = address;
+  if (page > FIRST_PAGE) {
+    return (
+      <EmptyState
+        title={sentence('detection.journalPageWithoutRun')}
+        reason={sentence('detection.journalPageWithoutRunReason')}
+        action={
+          <LinkButton
+            href={pageHref(values, FIRST_PAGE)}
+            label={sentence('backtests.goToFirstPage')}
+          />
+        }
+      />
+    );
+  }
+  const isFiltered = period.from !== null || period.to !== null;
+  return (
+    <EmptyState
+      title={sentence('detection.journalNoRuns')}
+      reason={sentence(
+        isFiltered ? 'detection.journalNoRunMatches' : 'detection.journalNothingRun',
+      )}
+    />
+  );
 }
 
 /** The move to the page before and the page after, where there are any, with the number of the page shown (IHM-18). */
@@ -53,9 +86,8 @@ function RunPages({ screen }: ScreenProps): ReactNode {
 export function DetectionJournal({ screen }: ScreenProps): ReactNode {
   const { address, entries, hasNextPage, zone } = screen;
   const { period, values } = address;
-  // A day written in the address offers to clear it; only a day that applies narrows the list.
+  // A day written in the address offers to clear it, even one that does not apply.
   const hasDays = values.from !== '' || values.to !== '';
-  const isFiltered = period.from !== null || period.to !== null;
   return (
     <>
       <PageHeader
@@ -77,17 +109,10 @@ export function DetectionJournal({ screen }: ScreenProps): ReactNode {
           key: String(entry.id),
           content: <RunEntry entry={entry} zone={zone} />,
         }))}
-        emptyState={
-          <EmptyState
-            title={sentence('detection.journalNoRuns')}
-            reason={sentence(
-              isFiltered ? 'detection.journalNoRunMatches' : 'detection.journalNothingRun',
-            )}
-          />
-        }
+        emptyState={<EmptyJournal address={address} />}
         pagination={(address.page > FIRST_PAGE || hasNextPage) && <RunPages screen={screen} />}
       />
-      <QualityIndicators indicators={screen.indicators} />
+      <QualityIndicators indicators={screen.indicators} period={period} />
     </>
   );
 }
