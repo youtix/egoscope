@@ -26,7 +26,9 @@ export type {
 export { addEvent } from './produce';
 export type { SheetJoining } from './produce-sheet';
 export type { SnapshotDetail } from './snapshot-detail';
-// produce-pass.ts, produce-import.ts: produceForPass, produceAfterImport
+// produce-pass.ts: produceForPass
+export { produceForPass } from './produce-pass';
+// produce-import.ts: produceAfterImport
 // complete-values.ts: completeProfileValues
 // update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
