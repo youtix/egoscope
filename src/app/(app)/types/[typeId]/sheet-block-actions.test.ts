@@ -2,13 +2,24 @@ import { asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  articles,
+  classificationFacts,
   createTestDatabase,
   eventTypes,
   eventTypeStatusChanges,
   journalEntries,
   typeIllustrationSources,
 } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS, insertEventType } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertArticle,
+  insertArticlePart,
+  insertClassificationFact,
+  insertClassificationResult,
+  insertEventType,
+  insertPlayer,
+  insertPressSource,
+} from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import { rejectType, reopenType } from './sheet-block-actions';
@@ -24,6 +35,13 @@ vi.mock(import('@/lib/auth'), async (importOriginal) => ({
   ...(await importOriginal()),
   requireSession,
 }));
+vi.mock(import('@/lib/detection'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    releaseRejectedProposalArticles: vi.fn(original.releaseRejectedProposalArticles),
+  };
+});
 // Neither decision records work for a scheduled task, so neither asks for a run.
 vi.mock(import('@/lib/scheduler'), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -63,6 +81,15 @@ const SESSION = {
 const TYPE_ID = 'sideline-dispute';
 const CHANGED_ELSEWHERE =
   'This changed on another device or in a scheduled task. Your input is kept below: compare it with the current version, then save again.';
+// A fact linked to a proposal, a known entry, so that it describes nothing itself (DET-34).
+const LINKED = { outcome: 'linked_to_proposal', notRelevantReason: null } as const;
+const NOTHING_NEW = { detectionConfidence: null, description: null, novelty: null };
+const CLASSIFIED = { status: 'classified', queueEntryKind: null, queuedAt: null } as const;
+const NOT_SAVED = {
+  status: 'failed',
+  message: 'The decision could not be saved right now: try again in a few minutes.',
+  fieldErrors: {},
+};
 const LOGIN = '/login?next=%2Ftypes%2Fsideline-dispute';
 // The default of `events.maxDescriptionLength` (DSN-20).
 const MAX_LENGTH = 200;
@@ -79,13 +106,13 @@ async function servedDatabase(): Promise<Database> {
   return database.db;
 }
 
-/** A research proposal of an exploration with two illustration sources (TAX-03). */
-async function proposal(db: Database) {
+/** A research proposal, of an exploration by default, with two illustration sources (TAX-03). */
+async function proposal(db: Database, origin: 'exploration' | 'detection' = 'exploration') {
   const type = await insertEventType(db, {
     id: TYPE_ID,
     name: 'Sideline dispute',
     status: 'proposed',
-    origin: 'exploration',
+    origin,
   });
   await db.insert(typeIllustrationSources).values([
     {
@@ -103,6 +130,21 @@ async function proposal(db: Database) {
   ]);
   return type;
 }
+
+/** What detection holds of the linked article: its fact, its state and its retention clock. */
+async function linkedArticle(db: Database) {
+  const { outcome, notRelevantReason } = classificationFacts;
+  const { processingStatus, retentionClockStartedAt } = articles;
+  return [
+    await db.select({ outcome, notRelevantReason }).from(classificationFacts),
+    await db.select({ processingStatus, retentionClockStartedAt }).from(articles),
+  ];
+}
+
+const STILL_LINKED = [
+  [LINKED],
+  [{ processingStatus: 'linked_to_proposal', retentionClockStartedAt: null }],
+];
 
 /** A rejected type, which a rejection of the proposal left. */
 async function rejected(db: Database) {
@@ -126,6 +168,35 @@ function rejectionForm(reason?: string, comment?: string): FormData {
     formData.append('comment', comment);
   }
   return formData;
+}
+
+/**
+ * A proposal with an article whose one classified part holds a fact linked to it (DET-34),
+ * and its rejection as not datable by the action loaded afresh for `lot`, the active lot.
+ */
+async function linkedProposal(lot: '1' | '2', origin?: 'exploration' | 'detection') {
+  const db = await servedDatabase();
+  const { rowVersion: expectedVersion } = await proposal(db, origin);
+  const { id: playerId } = await insertPlayer(db);
+  const { id: pressSourceId } = await insertPressSource(db);
+  const overrides = { processingStatus: 'linked_to_proposal' } as const;
+  const { id: articleId } = await insertArticle(db, { pressSourceId, overrides });
+  const part = await insertArticlePart(db, { articleId, playerId, overrides: CLASSIFIED });
+  const result = await insertClassificationResult(db, { articlePartId: part.id });
+  await insertClassificationFact(db, {
+    classificationResultId: result.id,
+    overrides: { kind: 'known_entry', eventTypeId: TYPE_ID, ...NOTHING_NEW, ...LINKED },
+  });
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  const server = await import('./sheet-block-actions');
+  const detection = await import('@/lib/detection');
+  return {
+    db,
+    reject: async () =>
+      server.rejectType({ typeId: TYPE_ID, expectedVersion }, rejectionForm('not_datable')),
+    release: vi.mocked(detection.releaseRejectedProposalArticles),
+  };
 }
 
 /** Everything that a decision writes about the type: its row, its transitions, its sources and the journal. */
@@ -384,11 +455,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
       requireSession.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
       await expect(
         rejectType({ typeId: TYPE_ID, expectedVersion: 1 }, rejectionForm()),
-      ).resolves.toStrictEqual({
-        status: 'failed',
-        message: 'The decision could not be saved right now: try again in a few minutes.',
-        fieldErrors: {},
-      });
+      ).resolves.toStrictEqual(NOT_SAVED);
     });
 
     it('says that the decision could not be saved when the session cannot be read, and changes nothing', async () => {
@@ -399,11 +466,7 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
       await expect(
         rejectType({ typeId: TYPE_ID, expectedVersion: type.rowVersion }, rejectionForm('other')),
-      ).resolves.toStrictEqual({
-        status: 'failed',
-        message: 'The decision could not be saved right now: try again in a few minutes.',
-        fieldErrors: {},
-      });
+      ).resolves.toStrictEqual(NOT_SAVED);
       await expect(traces(db)).resolves.toStrictEqual(before);
     });
 
@@ -418,13 +481,53 @@ describe('the decisions of the type sheet', { timeout: DATABASE_TEST_TIMEOUT_MS 
 
       await expect(
         server.rejectType({ typeId: TYPE_ID, expectedVersion: 1 }, rejectionForm('other')),
-      ).resolves.toStrictEqual({
-        status: 'failed',
-        message: 'The decision could not be saved right now: try again in a few minutes.',
-        fieldErrors: {},
-      });
+      ).resolves.toStrictEqual(NOT_SAVED);
       expect(requireSession).toHaveBeenCalledExactlyOnceWith('/types/sideline-dispute');
       expect(refresh).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('rejectType, for the articles linked to the proposal', () => {
+    it.each(['detection', 'exploration'] as const)(
+      '[DET-36] [TAX-19] makes the article linked to a proposal of origin %s not relevant from Lot 2, its retention starting at the rejection, and asks for no run',
+      async (origin) => {
+        const { db, reject } = await linkedProposal('2', origin);
+
+        await expect(reject()).resolves.toStrictEqual({
+          status: 'succeeded',
+          message: 'Proposal rejected',
+        });
+
+        await expect(traces(db)).resolves.toMatchObject({
+          type: [{ status: 'rejected', reason: 'not_datable' }],
+        });
+        await expect(linkedArticle(db)).resolves.toStrictEqual([
+          [{ outcome: 'not_relevant', notRelevantReason: 'proposal_rejected' }],
+          [{ processingStatus: 'not_relevant', retentionClockStartedAt: new Date(AT) }],
+        ]);
+        expect(requestRun).toHaveBeenCalledTimes(0);
+      },
+    );
+
+    it('[DET-36] leaves the linked article as it is in Lot 1, where the proposal alone is rejected', async () => {
+      const { db, reject } = await linkedProposal('1', 'detection');
+
+      await reject();
+
+      await expect(traces(db)).resolves.toMatchObject({ type: [{ status: 'rejected' }] });
+      await expect(linkedArticle(db)).resolves.toStrictEqual(STILL_LINKED);
+    });
+
+    it('[DET-36] [TAX-19] rolls the rejection back when the release is refused, and says on the whole form that the decision could not be saved, never that its reason is missing', async () => {
+      const { db, reject, release } = await linkedProposal('2', 'detection');
+      const before = await traces(db);
+      release.mockResolvedValueOnce({ ok: false, error: 'reason_missing' });
+
+      await expect(reject()).resolves.toStrictEqual(NOT_SAVED);
+
+      expect(refresh).not.toHaveBeenCalled();
+      await expect(traces(db)).resolves.toStrictEqual(before);
+      await expect(linkedArticle(db)).resolves.toStrictEqual(STILL_LINKED);
     });
   });
 

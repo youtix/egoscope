@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
 import { acceptSupplement } from '@/lib/backtests';
-import { getDb } from '@/lib/db';
+import { getDb, transaction } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { requestRun } from '@/lib/scheduler';
 import { sheetRefusalErrors } from '@/lib/screen-parts';
@@ -28,7 +28,8 @@ import type {
   ValidationTarget,
 } from './schema';
 import type { SupplementRefusal } from '@/lib/backtests';
-import type { Database } from '@/lib/db';
+import type { ArticleStatusRefusal } from '@/lib/collection';
+import type { Database, DatabaseError } from '@/lib/db';
 import type { ValidationRefusal } from '@/lib/taxonomy';
 
 /** A refusal written as a message on the whole form, which no box explains. */
@@ -42,9 +43,21 @@ const ACCEPTANCE_DONE: AcceptanceState = { status: 'succeeded' };
 const failedAcceptance = (message: string): AcceptanceState => ({ status: 'failed', message });
 const ACCEPTANCE_UNAVAILABLE = failedAcceptance(sentence('backtests.actionUnavailable'));
 
-/** What the checklist form shows of a refusal of `validate` (TAX-01, TAX-12, CL-IHM-18). */
-function refusalState(refusal: ValidationRefusal): ValidationState {
+/**
+ * What the checklist form shows of a refusal of the validation (TAX-01, TAX-12, CL-IHM-18):
+ * a refusal of the requeue of its articles, a string, or a missing database can only be
+ * tried again.
+ */
+function refusalState(
+  refusal: ValidationRefusal | ArticleStatusRefusal | DatabaseError,
+): ValidationState {
+  if (typeof refusal === 'string') {
+    return VALIDATION_UNAVAILABLE;
+  }
   switch (refusal.kind) {
+    case 'database-not-configured': {
+      return VALIDATION_UNAVAILABLE;
+    }
     case 'no_longer_exists': {
       return TYPE_GONE;
     }
@@ -99,8 +112,9 @@ async function database(): Promise<Database | null> {
 /**
  * Validates a proposal from its screen (TAX-12, TAX-19, TAX-20, CA-TAX-01, CA-TAX-02,
  * CA-TAX-11): for an open session only, with the points of its checklist that the owner
- * confirmed, if it is still at the version the screen showed (CL-IHM-18). The validation and
- * the count of the supplementary requests that it proposes are one transaction; once it is
+ * confirmed, if it is still at the version the screen showed (CL-IHM-18). The validation,
+ * the count of the supplementary requests that it proposes and, from Lot 2, the requeue of
+ * the articles that waited for it are one transaction, which any refusal rolls back; once it is
  * committed, the runs of the work it recorded are asked, the calendar derivation of a
  * calendar-derived type first, then the recalculation (CL-SEN-16), and the screen is read
  * again, with the supplements to accept. A refusal keeps the boxes the owner checked, with
@@ -120,7 +134,7 @@ export async function validateType(
   if (db === null) {
     return VALIDATION_UNAVAILABLE;
   }
-  const result = await db.transaction(async (tx) => validated(tx, parsed.data, formData));
+  const result = await transaction(async (tx) => validated(tx, parsed.data, formData));
   if (!result.ok) {
     return refusalState(result.error);
   }

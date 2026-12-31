@@ -15,6 +15,7 @@ import { formatCount, label, sentence, valueLabel } from '@/lib/wording';
 import { COMMENT_FIELD, REASON_FIELD } from './sheet-block-fields';
 
 import type { TextRuleBreach } from '@/lib/ai-exchange';
+import type { ArticleStatusRefusal } from '@/lib/collection';
 import type { DatabaseError, Transaction } from '@/lib/db';
 import type {
   ActionMessages,
@@ -71,11 +72,14 @@ export type DecisionRefusal =
   | typeof REASON_MISSING
   | Readonly<{ kind: 'unavailable' }>;
 
-/** The operation of a decision, run in the decision's transaction. */
+/**
+ * The operation of a decision, run in the decision's transaction, with what it composes: the
+ * release of the articles of a rejected proposal has a refusal of its own (DET-36).
+ */
 export type DecisionRun = (
   tx: Transaction,
   target: DecisionTarget,
-) => Promise<Result<EventTypeRow, OperationRefusal>>;
+) => Promise<Result<EventTypeRow, OperationRefusal | ArticleStatusRefusal>>;
 
 const NO_LONGER_EXISTS = { kind: 'no_longer_exists' } as const;
 const UNAVAILABLE = { kind: 'unavailable' } as const;
@@ -237,11 +241,15 @@ function currentSheetOf(row: EventTypeRow): CurrentSheet {
   };
 }
 
-/** A refusal as the form shows it: the type as it now stands for a stale version (CL-IHM-18). */
+/**
+ * A refusal as the form shows it: the type as it now stands for a stale version (CL-IHM-18).
+ * A refusal of the articles' release is a string, whose `reason_missing` is no rejection form
+ * without a reason: the decision cannot be saved now, and the owner has nothing to put right.
+ */
 function shownRefusal(
-  error: OperationRefusal | DatabaseError,
+  error: OperationRefusal | ArticleStatusRefusal | DatabaseError,
 ): DecisionRefusal | ChangedElsewhere<CurrentSheet> {
-  if (error.kind === 'database-not-configured') {
+  if (typeof error === 'string' || error.kind === 'database-not-configured') {
     return UNAVAILABLE;
   }
   return error.kind === 'changed_elsewhere'
