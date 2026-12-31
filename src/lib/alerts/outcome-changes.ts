@@ -1,16 +1,17 @@
 // The later changes of the outcomes of the alert sheets (ALE-27, CL-ALE-12): at the end of
 // each game-tracking run, every outcome is compared with its event's current case, each
-// changed field logged with the value it showed before, then stored anew. The stored
-// values are only the base of that comparison: the sheet always shows the live ones. They
-// sit apart from close.ts, which records the first stored values, to keep each file within
-// the size limits.
+// changed field logged with the value it showed before, then stored anew, one transaction
+// per sheet under the locks of outcome-locks.ts. The stored values are only the base of that
+// comparison: the sheet always shows the live ones. They sit apart from close.ts, which
+// records the first stored values, to keep each file within the size limits.
 import 'server-only';
 
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 
 import {
   alertSheetEvents,
   alertSheetOutcomes,
+  alertSheets,
   alertSheetSections,
   alertSheetUpdates,
   cases,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/db';
 import { now } from '@/lib/time';
 
+import { lockSheet } from './outcome-locks';
 import { oncePerCase } from './sheet-values';
 
 import type { AlertSheetOutcomeRow, NewAlertSheetUpdateRow } from './types';
@@ -91,12 +93,16 @@ const LOGGED_FIELDS = [
   },
 ] as const;
 
-/** Every outcome with its sheet, its event, its stored values and the live values of its event's current case. */
-async function outcomeValuesOf(tx: Transaction) {
-  const rows = await tx
+/**
+ * Every outcome with its sheet, the sheet's player, its event, its stored values and the live
+ * values of its event's current case, in no order: a query that its caller runs or narrows.
+ */
+function selectOutcomes(db: Writer) {
+  return db
     .select({
       outcome: alertSheetOutcomes,
-      sheetId: alertSheetSections.alertSheetId,
+      sheetId: alertSheets.id,
+      playerId: alertSheets.playerId,
       eventId: events.id,
       caseId: events.caseId,
       ...LIVE_VALUES,
@@ -104,65 +110,96 @@ async function outcomeValuesOf(tx: Transaction) {
     .from(alertSheetOutcomes)
     .innerJoin(alertSheetEvents, eq(alertSheetEvents.id, alertSheetOutcomes.alertSheetEventId))
     .innerJoin(alertSheetSections, eq(alertSheetSections.id, alertSheetEvents.alertSheetSectionId))
+    .innerJoin(alertSheets, eq(alertSheets.id, alertSheetSections.alertSheetId))
     .innerJoin(events, eq(events.id, alertSheetEvents.playerEventId))
     .leftJoin(cases, eq(cases.id, events.caseId))
     .leftJoin(trackedCases, eq(trackedCases.caseId, events.caseId));
-  return rows.map((row) => ({
-    id: row.outcome.id,
-    sheetId: row.sheetId,
-    eventId: row.eventId,
-    caseId: row.caseId,
-    stored: shownValuesOf(row.outcome),
-    live: shownValuesOf(row),
-  }));
+}
+
+/** The fields whose stored and live values differ on the outcome, in the order they are logged. */
+function changedFieldsOf(row: Awaited<ReturnType<typeof selectOutcomes>>[number]) {
+  return LOGGED_FIELDS.filter((field) => field.differs(row.outcome, row));
+}
+
+/** The sheets with an outcome whose values differ, each once with its player, in ascending identifier, read without a lock. */
+async function changedSheets(db: Database) {
+  const outcomes = await selectOutcomes(db);
+  const players = new Map(
+    outcomes
+      .filter((outcome) => changedFieldsOf(outcome).length > 0)
+      .map(({ sheetId, playerId }) => [sheetId, playerId]),
+  );
+  return [...players]
+    .map(([sheetId, playerId]) => ({ sheetId, playerId }))
+    .toSorted((first, second) => first.sheetId - second.sheetId);
+}
+
+/**
+ * Reads the outcomes of the sheet again, all of them since the one it shows for a case is
+ * chosen among them, locked in ascending identifier, then stores those that still differ and
+ * logs their changes at `at`. The caller holds the rows of the sheet and of its player.
+ */
+async function storeOutcomesOf(tx: Transaction, sheetId: number, at: Date): Promise<void> {
+  const outcomes = await selectOutcomes(tx)
+    .where(eq(alertSheets.id, sheetId))
+    .orderBy(asc(alertSheetOutcomes.id))
+    .for('update', { of: alertSheetOutcomes });
+  const shown = new Set(oncePerCase(outcomes).map(({ outcome }) => outcome.id));
+  const entries: NewAlertSheetUpdateRow[] = [];
+  for (const row of outcomes) {
+    const changed = changedFieldsOf(row);
+    if (changed.length === 0) {
+      continue;
+    }
+    if (shown.has(row.outcome.id)) {
+      entries.push(
+        ...changed.map(({ field, previous }) => ({
+          alertSheetId: sheetId,
+          occurredAt: at,
+          kind: 'outcome_value_changed' as const,
+          playerEventId: row.eventId,
+          detail: { field, previous: previous(row.outcome) },
+        })),
+      );
+    }
+    await tx
+      .update(alertSheetOutcomes)
+      .set(shownValuesOf(row))
+      .where(eq(alertSheetOutcomes.id, row.outcome.id));
+  }
+  if (entries.length > 0) {
+    await tx.insert(alertSheetUpdates).values(entries);
+  }
 }
 
 /**
  * Logs every change of an outcome's values since the last run and stores the live ones
- * (ALE-27, CL-ALE-12), in one transaction; `game-tracking` calls it at the end of each
- * run, and it is the only operation that updates an outcome. Each outcome's stored gap,
- * baseline and category are compared exactly, never rounded, with those of its event's
- * current case, whatever made them change: the gap differs when its value or its status
- * does, the baseline when its mean, deviation or status does, the category when it does,
- * to or from none included. Each field that differs gives one `outcome_value_changed`
- * entry naming the sheet event, whose `previous` is the stored value, written only on the
- * outcome the sheet shows for its case, so that a case several outcomes of one sheet
- * share is logged once; then every outcome stores the live values, whatever the status of
- * its sheet. The profile after the case is never touched.
+ * (ALE-27, CL-ALE-12); `game-tracking` calls it at the end of each run, and it is the only
+ * operation that updates an outcome. Each outcome's stored gap, baseline and category are
+ * compared exactly, never rounded, with those of its event's current case, whatever made
+ * them change: the gap differs when its value or its status does, the baseline when its
+ * mean, deviation or status does, the category when it does, to or from none included. Each
+ * field that differs gives one `outcome_value_changed` entry naming the sheet event, whose
+ * `previous` is the stored value, written only on the outcome the sheet shows for its case,
+ * so that a case several outcomes of one sheet share is logged once; then every outcome
+ * stores the live values, whatever the status of its sheet. The profile after the case is
+ * never touched.
+ *
+ * Each sheet with a change is stored in a transaction of its own, in ascending identifier,
+ * which locks the sheet's player, the sheet, then its outcomes, and compares them again under
+ * these locks, so that a player's rows are held for their own sheet alone; a run without a
+ * change opens none. Every entry of a run has the same instant. A failure on one sheet ends
+ * the call: the sheets before it keep their changes, and the next run, which compares again,
+ * does the rest. The caller passes its connection, never its own transaction, which would
+ * hold the rows of every player until it ends.
  */
-export async function recordOutcomeChange(db: Writer): Promise<void> {
-  await db.transaction(async (tx) => {
-    const outcomes = await outcomeValuesOf(tx);
-    const shown = new Set(
-      [...Map.groupBy(outcomes, (outcome) => outcome.sheetId).values()]
-        .flatMap((ofSheet) => oncePerCase(ofSheet))
-        .map((outcome) => outcome.id),
-    );
-    const at = new Date(now());
-    const entries: NewAlertSheetUpdateRow[] = [];
-    for (const outcome of outcomes) {
-      const changed = LOGGED_FIELDS.filter((field) => field.differs(outcome.stored, outcome.live));
-      if (changed.length === 0) {
-        continue;
-      }
-      if (shown.has(outcome.id)) {
-        entries.push(
-          ...changed.map(({ field, previous }) => ({
-            alertSheetId: outcome.sheetId,
-            occurredAt: at,
-            kind: 'outcome_value_changed' as const,
-            playerEventId: outcome.eventId,
-            detail: { field, previous: previous(outcome.stored) },
-          })),
-        );
-      }
-      await tx
-        .update(alertSheetOutcomes)
-        .set(outcome.live)
-        .where(eq(alertSheetOutcomes.id, outcome.id));
-    }
-    if (entries.length > 0) {
-      await tx.insert(alertSheetUpdates).values(entries);
-    }
-  });
+export async function recordOutcomeChange(db: Database): Promise<void> {
+  const sheets = await changedSheets(db);
+  const at = new Date(now());
+  for (const sheet of sheets) {
+    await db.transaction(async (tx) => {
+      await lockSheet(tx, sheet);
+      await storeOutcomesOf(tx, sheet.sheetId, at);
+    });
+  }
 }
