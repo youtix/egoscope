@@ -175,9 +175,6 @@ describe('the freeze of the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOU
       const frozen = frozenAt(FROZEN_BEFORE.getTime());
       await expectGame();
       expect(await ofStartedGame(start + HOUR_MS, frozen)).toStrictEqual(frozen);
-      expect(await ofReplacedGame(start + HOUR_MS, 'player_did_not_play', frozen)).toStrictEqual(
-        frozen,
-      );
     });
 
     it('[CL-ALE-07] [CL-ALE-20] takes the new start of an entry moved in place before the old one', async () => {
@@ -186,6 +183,12 @@ describe('the freeze of the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOU
       await moveGame(gameId, earlier);
       await moveEntry(entry.id, earlier);
       expect(await ofStartedGame(start - HOUR_MS)).toStrictEqual(frozenAt(earlier));
+    });
+
+    it('[CL-ALE-07] takes the start from the current entry, not from the row of the game', async () => {
+      await expectGame();
+      await moveGame(gameId, start + 3 * HOUR_MS);
+      expect(await ofStartedGame(start + HOUR_MS)).toStrictEqual(frozenAt(start));
     });
 
     it('[CL-ALE-07] [CL-STA-14] freezes a game whose time is to be determined at 00:00 US Eastern of its day, and keeps the freeze once a time is published', async () => {
@@ -236,6 +239,18 @@ describe('the freeze of the caveats of a sheet', { timeout: DATABASE_TEST_TIMEOU
       expect(await ofReplacedGame(start + HOUR_MS, 'player_did_not_play')).toStrictEqual(sheet);
       expect(await ofReplacedGame(moved + HOUR_MS, 'player_did_not_play')).toStrictEqual(
         frozenAt(moved),
+      );
+    });
+
+    it('[CL-ALE-07] leaves a frozen sheet as it is, though the game that gives way started at another time', async () => {
+      await db
+        .update(alertSheets)
+        .set({ caveatsFrozenAt: FROZEN_BEFORE })
+        .where(eq(alertSheets.id, sheet.id));
+      const frozen = frozenAt(FROZEN_BEFORE.getTime());
+      await expectGame();
+      expect(await ofReplacedGame(start + HOUR_MS, 'player_did_not_play', frozen)).toStrictEqual(
+        frozen,
       );
     });
 
