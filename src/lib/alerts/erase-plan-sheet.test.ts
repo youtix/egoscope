@@ -366,6 +366,45 @@ describe('a sheet that starts again', () => {
     );
   });
 
+  it('[ALE-30] [CL-ALE-16] keeps its former initial section when another event is still in it', () => {
+    const [initial, later] = [sectionRow(INITIAL), sectionRow(LATER)];
+    const remaining = joined(OTHER, LATER, 2);
+    const rows = rowsOf({
+      sections: [initial, later],
+      sheetEvents: [joined(ERASED, INITIAL, 0), remaining, joined(THIRD, INITIAL, 5)],
+      updates: [updateRow(1, 5, { playerEventId: THIRD, alertSheetSectionId: INITIAL })],
+    });
+
+    expect(sheetErasurePlan(rows, ERASED)).toStrictEqual(
+      stays(rows, {
+        start: startFrom(remaining, later, { formerInitial: { section: initial, goes: false } }),
+      }),
+    );
+  });
+
+  it('[ALE-30] [CL-ALE-16] loses the entries of the event though a correction took it out before the new start', () => {
+    const ofErased = { alertSheetSectionId: INITIAL, playerEventId: ERASED };
+    const initial = sectionRow(INITIAL, ERASED);
+    const remaining = joined(OTHER, INITIAL, 4);
+    const rows = rowsOf({
+      sections: [initial],
+      sheetEvents: [remaining],
+      updates: [
+        updateRow(1, 0, ofErased),
+        updateRow(2, 2, { ...ofErased, ...CORRECTED }),
+        updateRow(3, 4, { playerEventId: OTHER, alertSheetSectionId: INITIAL }),
+      ],
+    });
+
+    expect(sheetErasurePlan(rows, ERASED)).toStrictEqual(
+      stays(rows, {
+        unmarkedSectionIds: [INITIAL],
+        start: startFrom(remaining, initial),
+        updateIds: [1, 2, 3],
+      }),
+    );
+  });
+
   it('[ALE-30] [CL-ALE-16] keeps, with no section, the entries of an event corrected off it before its new start', () => {
     const inInitial = { alertSheetSectionId: INITIAL, playerEventId: OTHER };
     const [initial, later] = [sectionRow(INITIAL), sectionRow(LATER)];
@@ -409,24 +448,28 @@ describe('a sheet that starts again', () => {
     );
   });
 
-  it('[ALE-30] [CL-ALE-16] keeps the game of the event live at its new start, and loses the change that gave it and the game that came after', () => {
+  it('[ALE-30] [CL-ALE-16] keeps the game of the event live at its new start, and loses the changes of the event and its games before and after, each once', () => {
     const initial = sectionRow(INITIAL);
     const remaining = joined(OTHER, INITIAL, 3);
-    const live = gameRow(22, 1, 4);
-    const after = gameChange(2, 4, { by: ERASED, from: 22, to: 23 });
+    const live = gameRow(23, 2, 4);
+    const before = gameChange(1, 1, { by: ERASED, from: 21, to: 22 });
+    const after = gameChange(3, 4, { by: ERASED, from: 23, to: 24 });
     const rows = rowsOf({
       sections: [initial],
       sheetEvents: [joined(ERASED, INITIAL, 0), remaining],
-      updates: [gameChange(1, 1, { by: ERASED, from: 21, to: 22 }), after],
-      expectedGames: [gameRow(21, 0, 1), live, gameRow(23, 4)],
+      updates: [before, gameChange(2, 2, { by: ERASED, from: 22, to: 23 }), after],
+      expectedGames: [gameRow(21, 0, 1), gameRow(22, 1, 2), live, gameRow(24, 4)],
     });
 
     expect(sheetErasurePlan(rows, ERASED)).toStrictEqual(
       stays(rows, {
         start: startFrom(remaining, initial, { firstGame: live }),
-        updateIds: [1, 2],
-        expectedGameIds: [21, 23],
-        gameChain: [{ entryId: 23, replacedEntryId: 22, firstChange: after }],
+        updateIds: [1, 2, 3],
+        expectedGameIds: [21, 22, 24],
+        gameChain: [
+          { entryId: 22, replacedEntryId: 21, firstChange: before },
+          { entryId: 24, replacedEntryId: 23, firstChange: after },
+        ],
       }),
     );
   });
