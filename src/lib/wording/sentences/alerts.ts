@@ -70,5 +70,9 @@ export const alertsSentences = {
   noSheetToShow: 'No alert sheet to show',
   noSheetMatches: 'No alert sheet matches these filters: clear them to see every sheet.',
 
+  // The open alert sheets of Home (IHM-19, CL-IHM-22): the block's heading, which also names
+  // its list
+  openSheetsOfHome: 'Open alert sheets',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

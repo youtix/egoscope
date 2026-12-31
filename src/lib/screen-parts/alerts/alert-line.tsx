@@ -39,9 +39,17 @@ type AlertLineProps = Readonly<{
   /**
    * Whether the line also writes what the alert history shows of a sheet (IHM-33): its
    * player, why it was canceled, and the gap and the category of each of its outcomes.
-   * Absent, it leaves them out, as the page of one player does (IHM-22).
+   * Home passes it too, for the player of its open sheets, which hold neither a
+   * cancellation reason nor an outcome. Absent, it leaves them out, as the page of one
+   * player does (IHM-22).
    */
   isFull?: boolean;
+  /**
+   * The time remaining before the expected game, already written, which Home shows right
+   * after the game (ALE-15, CL-ALE-23): the part reads no clock and computes no time.
+   * Absent or null, the line leaves it out.
+   */
+  timeRemaining?: string | null;
 }>;
 
 type VerdictValue = ComponentProps<typeof Verdict>['verdict'];
@@ -152,13 +160,15 @@ function Outcomes({
 
 /**
  * The facts of the line, in their order: the player of a full line, the types of the
- * sheet's sections, its live expected game and, on a full line, why it was canceled.
+ * sheet's sections, its live expected game, the time remaining when one is given and, on a
+ * full line, why it was canceled.
  */
 function factItems({
   line,
   zone,
   plain,
   isFull,
+  timeRemaining,
 }: Required<Omit<AlertLineProps, 'sheetPath'>>): readonly DefinitionItem[] {
   const { expectedGame, cancellationReason } = line;
   return [
@@ -177,6 +187,9 @@ function factItems({
       details: line.eventTypes.map((type) => type.name).join(', '),
     },
     ...(expectedGame === null ? [] : [gameItem(expectedGame, zone)]),
+    ...(timeRemaining === null
+      ? []
+      : [{ term: sentence('alerts.timeRemaining'), details: timeRemaining }]),
     ...(isFull && cancellationReason !== null
       ? [
           {
@@ -222,7 +235,8 @@ function IssuedVerdict({
  * types of its sections; its live expected game; and the verdict at issue with its profile
  * confidence and valid cases, or why there is none (ALE-05, ALE-06, ALE-24, ALE-26,
  * CL-ALE-27). With `isFull`, also its player, why it was canceled, and the gap and the
- * category of each outcome of a closed sheet (SUI-22, CL-ALE-12).
+ * category of each outcome of a closed sheet (SUI-22, CL-ALE-12). With `timeRemaining`,
+ * also the time remaining before that game, as the caller wrote it (ALE-15, CL-ALE-23).
  */
 export function AlertLine({
   line,
@@ -230,6 +244,7 @@ export function AlertLine({
   plain,
   sheetPath,
   isFull = false,
+  timeRemaining = null,
 }: AlertLineProps): ReactNode {
   return (
     <div className="flex flex-col gap-2">
@@ -241,7 +256,7 @@ export function AlertLine({
         <StatusPill label={label('AlertSheetStatus', line.status)} />
         {line.isLate && <Badge label={valueLabel('AlertSheetTiming', 'late')} />}
       </p>
-      <DefinitionList items={factItems({ line, zone, plain, isFull })} />
+      <DefinitionList items={factItems({ line, zone, plain, isFull, timeRemaining })} />
       <IssuedVerdict line={line} isPlain={plain.verdict} />
       {isFull && <Outcomes outcomes={line.outcomes} plain={plain} />}
     </div>

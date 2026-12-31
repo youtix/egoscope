@@ -7,6 +7,7 @@ import { sentence } from '@/lib/wording';
 import { FirstLaunch } from './first-launch';
 import { InProgressBanner } from './in-progress-banner';
 import { LastUpdates } from './last-updates';
+import { OpenAlertsBlock } from './open-alerts';
 import { SystemBanners } from './system-banners';
 import { TodoListBlock } from './todo-list';
 import { zoneStatement } from './zone-statement';
@@ -15,8 +16,9 @@ import type { ReactNode } from 'react';
 
 /**
  * Home (IHM-19, module map section 3.4): what waits for the owner, in a fixed order, the
- * request in progress, the system banners, the to-do list, the last updates, then the
- * first-launch block, under the statement of the zone of its times (CL-IHM-04).
+ * request in progress, the system banners, the to-do list, the open alert sheets, the last
+ * updates, then the first-launch block, under the statement of the zone of its times
+ * (CL-IHM-04).
  */
 export default async function HomePage(): Promise<ReactNode> {
   await guardScreen(paths.home());
@@ -36,7 +38,9 @@ export default async function HomePage(): Promise<ReactNode> {
         <TodoListBlock />
       </Suspense>
 
-      {/* --- Slot: open-alerts.tsx (Lot 2), which the alerts-tracking-telegram area adds --- */}
+      <Suspense fallback={null}>
+        <OpenAlertsBlock />
+      </Suspense>
 
       <Suspense fallback={null}>
         <LastUpdates />
