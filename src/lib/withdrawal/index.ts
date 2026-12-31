@@ -14,17 +14,18 @@ export type {
 } from './preview';
 
 // withdraw.ts: withdrawEvent, deleteSentMessagesAbout, eraseEventWithScope, with
-// erase-scope.ts beside it for the erasure step and its variants
+// erase-scope.ts beside it for the erasure step and its variants, and event-lists.ts for the
+// two lists of a withdrawn event
 export { deleteSentMessagesAbout, eraseEventWithScope, withdrawEvent } from './withdraw';
+export type { SentMessagesDeleted } from './withdraw';
 export type {
   CommittedTelegramStep,
   DeletionOutcome,
   MessageLeft,
   SentMessage,
-  SentMessagesDeleted,
   TelegramDeletion,
   TelegramDeletionStep,
-} from './withdraw';
+} from './event-lists';
 export type { EventEraser, ScopeRefusal, ScopeVariant, UnreadSentMessage } from './erase-scope';
 
 // player-data.ts: deletePlayerData, with erase-player.ts beside it for the erasure's steps
