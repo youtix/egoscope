@@ -79,7 +79,7 @@ test.describe('the import of a fact that the app already detected', () => {
     await expect(saved.last()).toContainText(playedEvent.description);
     await expect(saved.last().getByText('Detected', { exact: true })).toBeVisible();
     await expect(page.getByRole('checkbox', { name: 'Distinct events' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Save accepted events' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
 
     await expect(page).toHaveURL(/\/import\?import=\d+$/u);
     await expect(summary(page)).toContainText(/Added1, of which/u);
