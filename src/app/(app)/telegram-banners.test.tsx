@@ -55,6 +55,10 @@ function banners() {
   });
 }
 
+async function expectNoViolation(container: HTMLElement): Promise<void> {
+  await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+}
+
 async function failMessage(db: Database): Promise<void> {
   await insertNotificationMessage(db, { overrides: { status: 'failed' } });
 }
@@ -92,9 +96,10 @@ describe('telegramBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   it('[IHM-19] [TEL-37] says that the Telegram link is broken and leads to the notification settings to link again', async () => {
     await insertTelegramLink(db, { overrides: { status: 'broken' } });
 
-    await shown(db);
+    const container = await shown(db);
 
     expect(banners()).toStrictEqual([BROKEN]);
+    await expectNoViolation(container);
   });
 
   it('[IHM-19] [TEL-36] gives the number of the messages in failure, in the singular for one', async () => {
@@ -103,6 +108,17 @@ describe('telegramBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await shown(db);
 
     expect(banners()).toStrictEqual([failedBanner('1 Telegram message')]);
+  });
+
+  it('[IHM-19] [TEL-36] gives the number of the messages in failure while the chat is linked', async () => {
+    await insertTelegramLink(db);
+    await failMessage(db);
+    await failMessage(db);
+
+    const container = await shown(db);
+
+    expect(banners()).toStrictEqual([failedBanner('2 Telegram messages')]);
+    await expectNoViolation(container);
   });
 
   it('[IHM-19] [TEL-36] [CL-TEL-12] counts the messages whose status is failed, and no message of another status', async () => {
@@ -133,12 +149,22 @@ describe('telegramBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(banners()).toStrictEqual([failedBanner('3 Telegram messages')]);
   });
 
-  it('[IHM-19] [TEL-25] says that nothing is sent while notifications are paused, with or without a linked chat', async () => {
+  it('[IHM-19] [TEL-25] says that nothing is sent while notifications are paused and no chat was ever linked', async () => {
     await setOwnerParam(db, 'notifications.enabled', false);
 
     await shown(db);
 
     expect(banners()).toStrictEqual([PAUSED]);
+  });
+
+  it('[IHM-19] [TEL-25] says that nothing is sent while notifications are paused and the chat stays linked', async () => {
+    await insertTelegramLink(db);
+    await setOwnerParam(db, 'notifications.enabled', false);
+
+    const container = await shown(db);
+
+    expect(banners()).toStrictEqual([PAUSED]);
+    await expectNoViolation(container);
   });
 
   it('[IHM-19] [TEL-25] [TEL-36] [TEL-37] shows the three banners together, the broken link first, then the failed messages, then the pause', async () => {
@@ -150,6 +176,6 @@ describe('telegramBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const container = await shown(db);
 
     expect(banners()).toStrictEqual([BROKEN, failedBanner('2 Telegram messages'), PAUSED]);
-    await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
+    await expectNoViolation(container);
   });
 });
