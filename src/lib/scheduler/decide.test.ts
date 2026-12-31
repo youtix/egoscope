@@ -4,7 +4,7 @@ import { createTestDatabase, getDb, getDirectDb } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS, noQueryDatabase } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import type { ProbeOutcome, ScheduledTask } from './types';
+import type { ProbeOutcome, ScheduledTask, TaskProbe } from './types';
 import type { NoQueryDatabase } from '@/lib/testing';
 import type { WakeProbe } from '@/lib/wake-plan';
 
@@ -20,6 +20,7 @@ const AT = toEpochMs(Date.UTC(2026, 10, 25, 14));
 const at = (minutes: number) => toEpochMs(AT + minutes * MINUTE);
 const PROBE: WakeProbe = { kind: 'stats-source-refresh', dueAt: at(-1), state: { version: 'v1' } };
 const NEXT_PROBE: WakeProbe = { ...PROBE, dueAt: at(60) };
+const POLL: WakeProbe = { kind: 'telegram-polling', dueAt: AT, state: { offset: 12 } };
 
 /** The scheduler as a deployment loads it, over the process's fake cache. */
 async function load() {
@@ -57,6 +58,34 @@ function guarded(
       },
       cutoff: (dueAt) => dueAt,
     },
+    run: async () => {
+      await Promise.resolve();
+      return { kind: 'done', result: 'succeeded' };
+    },
+  };
+}
+
+/** A call of a task's own probe: the probe it was given, and when. */
+type OwnCall = Readonly<{ probe: WakeProbe; at: number }>;
+
+/** A task without a ready guard whose own probe, of Telegram's updates, answers by `find`, and notes each call. */
+function polling(find: (probe: WakeProbe) => ProbeOutcome, calls: OwnCall[]): ScheduledTask {
+  const probe: TaskProbe = {
+    kind: 'telegram-polling',
+    state: async () => {
+      await Promise.resolve();
+      return null;
+    },
+    call: async (planned, instant) => {
+      await Promise.resolve();
+      calls.push({ probe: planned, at: instant });
+      return find(planned);
+    },
+  };
+  return {
+    key: 'notification-dispatch',
+    schedules: [],
+    probe,
     run: async () => {
       await Promise.resolve();
       return { kind: 'done', result: 'succeeded' };
@@ -150,6 +179,91 @@ describe('the decision of a tick', () => {
       statsCalls: [],
       pollCalls: [poll],
       writes: [2, 2],
+    });
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it("[TRV-25] [TRV-13] asks for the database and names the task to run when a task's own probe finds work, without a query", async () => {
+    const { decide, wakePlan } = await load();
+    await wakePlan.writePlan({ computedAt: at(-10), entries: [], probes: [POLL] });
+    const calls: OwnCall[] = [];
+    expect(await decide([polling(() => ({ found: true }), calls)], AT)).toStrictEqual({
+      kind: 'database',
+      reason: 'probe',
+      request: 'notification-dispatch',
+    });
+    expect(calls).toStrictEqual([{ probe: POLL, at: AT }]);
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it("[TRV-13] makes a task's own probe again at every tick while it finds nothing and stays as it was, and leaves the plan unwritten", async () => {
+    const { decide, fake, wakePlan } = await load();
+    await wakePlan.writePlan({ computedAt: at(-10), entries: [], probes: [POLL] });
+    const calls: OwnCall[] = [];
+    const registry = [polling((planned) => ({ found: false, next: planned }), calls)];
+    const decisions = [await decide(registry, AT), await decide(registry, at(5))];
+    expect({ decisions, calls, writes: fake.writeCount('wake:plan') }).toStrictEqual({
+      decisions: [{ kind: 'idle' }, { kind: 'idle' }],
+      calls: [
+        { probe: POLL, at: AT },
+        { probe: POLL, at: at(5) },
+      ],
+      writes: 1,
+    });
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it("[TRV-13] writes back a task's own probe that moves, keeps the plan's computedAt, and does not make it again before its instant", async () => {
+    const { decide, fake, wakePlan } = await load();
+    const entries = [{ task: 'purge', dueAt: at(300) }] as const;
+    await wakePlan.writePlan({ computedAt: at(-10), entries, probes: [POLL] });
+    const moved: WakeProbe = { ...POLL, dueAt: at(20) };
+    const calls: OwnCall[] = [];
+    const registry = [polling(() => ({ found: false, next: moved }), calls)];
+    const decisions = [await decide(registry, AT), await decide(registry, at(19))];
+    expect({ decisions, calls, writes: fake.writeCount('wake:plan') }).toStrictEqual({
+      decisions: [{ kind: 'idle' }, { kind: 'idle' }],
+      calls: [{ probe: POLL, at: AT }],
+      writes: 2,
+    });
+    expect(await wakePlan.readPlan(at(19))).toMatchObject({
+      ok: true,
+      plan: { computedAt: at(-10), entries, probes: [moved] },
+    });
+    await decide(registry, at(20));
+    expect(calls).toStrictEqual([
+      { probe: POLL, at: AT },
+      { probe: moved, at: at(20) },
+    ]);
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it("[TRV-25] [TRV-13] makes a guard's probe and a task's own probe of one plan each through its declarer, and names no task to run when the guard's finds work", async () => {
+    const { decide, wakePlan } = await load();
+    await wakePlan.writePlan({ computedAt: at(-10), entries: [], probes: [POLL, PROBE] });
+    const guardCalls: WakeProbe[] = [];
+    const ownCalls: OwnCall[] = [];
+    const registry = [
+      polling((planned) => ({ found: false, next: planned }), ownCalls),
+      guarded({ found: true }, guardCalls),
+    ];
+    expect(await decide(registry, AT)).toStrictEqual({ kind: 'database', reason: 'probe' });
+    expect({ guardCalls, ownCalls }).toStrictEqual({
+      guardCalls: [PROBE],
+      ownCalls: [{ probe: POLL, at: AT }],
+    });
+    expect(stub.attempts()).toStrictEqual([]);
+  });
+
+  it("[TRV-13] makes no probe of a kind that neither a guard nor a task's own probe declares, and leaves the plan unwritten", async () => {
+    const { decide, fake, wakePlan } = await load();
+    await wakePlan.writePlan({ computedAt: at(-10), entries: [], probes: [PROBE] });
+    const calls: OwnCall[] = [];
+    const decision = await decide([polling(() => ({ found: true }), calls)], AT);
+    expect({ decision, calls, writes: fake.writeCount('wake:plan') }).toStrictEqual({
+      decision: { kind: 'idle' },
+      calls: [],
+      writes: 1,
     });
     expect(stub.attempts()).toStrictEqual([]);
   });

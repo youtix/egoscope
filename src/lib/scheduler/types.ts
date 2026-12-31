@@ -1,7 +1,7 @@
 import type { Database, taskRuns } from '@/lib/db';
 import type { ParamReader } from '@/lib/params';
 import type { EpochMs } from '@/lib/time';
-import type { ProbeKind, TaskKey, WakeProbe } from '@/lib/wake-plan';
+import type { ProbeKind, ProbeState, TaskKey, WakeProbe } from '@/lib/wake-plan';
 
 /** How a run started: on schedule, a catch-up included, or at the owner's request (TRV-33, CL-TRV-08). */
 export type TaskRunTrigger = (typeof taskRuns.$inferSelect)['trigger'];
@@ -53,6 +53,27 @@ export type ReadyGuard = Readonly<{
   cutoff: (dueAt: EpochMs, params: ParamReader, timeZone: string) => EpochMs;
 }>;
 
+/**
+ * A probe that a task without a ready guard declares of its own (module map §1.9; TRV-25): work
+ * that waits at an outside service, which a tick looks for without the database and which then
+ * runs the task on demand. It never holds a run of the task back.
+ *
+ * - `state` runs whenever the wake plan is computed, at the end of a database pass or by the
+ *   installation check, and answers what the probe needs, or null when there is nothing to
+ *   probe. It holds integers and texts of 256 characters at most, or no plan is written.
+ * - `call` runs at each tick from then on, without the database. It bounds its own time and
+ *   answers a failure as `{ found: false, next }`: one that throws ends the tick, without the
+ *   database and without the write of a probe that moved before it.
+ *
+ * The run must use up what the probe found, or `state` must come to answer null: otherwise
+ * every tick opens the database.
+ */
+export type TaskProbe = Readonly<{
+  kind: ProbeKind;
+  state: (db: Database, at: EpochMs) => Promise<ProbeState | null>;
+  call: (probe: WakeProbe, at: EpochMs) => Promise<ProbeOutcome>;
+}>;
+
 /** What a handler is given for one chunk of its run (TRV-30). */
 export type TaskContext = Readonly<{
   db: Database;
@@ -76,6 +97,7 @@ export type ScheduledTask = Readonly<{
   key: TaskKey;
   schedules: readonly TaskSchedule[];
   readyGuard?: ReadyGuard;
+  probe?: TaskProbe;
   run: (context: TaskContext) => Promise<ChunkOutcome>;
 }>;
 

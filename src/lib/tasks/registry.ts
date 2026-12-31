@@ -20,7 +20,7 @@ import { statisticsUpdateGuard } from './statistics-update-guard';
 
 import type { Lot } from '@/lib/env';
 import type { ParamReader } from '@/lib/params';
-import type { ReadyGuard, Registry, ScheduledTask, TaskSchedule } from '@/lib/scheduler';
+import type { ReadyGuard, Registry, ScheduledTask, TaskProbe, TaskSchedule } from '@/lib/scheduler';
 import type { EpochMs } from '@/lib/time';
 import type { TaskKey } from '@/lib/wake-plan';
 
@@ -45,12 +45,13 @@ type TaskDescription = Readonly<{
 /**
  * What a task's owner gives the registry (module map §4): the handler of its runs and, for
  * a task with a due instant or a ready guard, the code that computes the instant and the
- * calls of the guard.
+ * calls of the guard; a task without a ready guard may give a probe of its own.
  */
 export type TaskHandlers = Readonly<{
   run: ScheduledTask['run'];
   nextDueAt?: ComputedSchedule['nextDueAt'];
   readyGuard?: Pick<ReadyGuard, 'call' | 'check'>;
+  probe?: TaskProbe;
 }>;
 
 /** The handlers of every task, by its key. */
@@ -227,7 +228,8 @@ function schedulesOf(
 /**
  * The task of `description` with its owner's `handlers`, or none while they are
  * incomplete: the shared placeholder, or a due instant or the calls of a ready guard that
- * the description asks for missing.
+ * the description asks for missing. The owner's own probe goes only to a task without a
+ * ready guard.
  */
 function taskOf(
   key: TaskKey,
@@ -241,7 +243,7 @@ function taskOf(
   const task: ScheduledTask = { key, schedules, run: handlers.run };
   const guard = description.readyGuard;
   if (guard === undefined) {
-    return task;
+    return handlers.probe === undefined ? task : { ...task, probe: handlers.probe };
   }
   return handlers.readyGuard === undefined
     ? null

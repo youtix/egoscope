@@ -24,6 +24,7 @@ import type {
   ProbeOutcome,
   Registry,
   ScheduledTask,
+  TaskProbe,
   TaskSchedule,
 } from '@/lib/scheduler';
 
@@ -313,6 +314,25 @@ describe('the task registry', () => {
     ]);
     expect(taskOf(tasks, 'purge')?.readyGuard).toBeUndefined();
     expect(taskOf(tasks, 'purge')?.schedules.map(({ kind }) => kind)).toStrictEqual(['daily']);
+  });
+
+  it("[TRV-25] gives a task without a ready guard its owner's own probe, and none to the statistics update, which has one, nor to any other task", () => {
+    const probe: TaskProbe = {
+      kind: 'telegram-polling',
+      state: answer(null),
+      call: answer<ProbeOutcome>({ found: true }),
+    };
+    const tasks = registry(2, {
+      ...HANDLERS,
+      'statistics-update': { run: succeed, readyGuard: guardCalls, probe },
+      'notification-dispatch': { ...dueInstant, probe },
+    });
+
+    expect(keysOf(tasks)).toStrictEqual(EVERY_TASK);
+    expect(keysOf(tasks.filter((task) => 'probe' in task))).toStrictEqual([
+      'notification-dispatch',
+    ]);
+    expect(taskOf(tasks, 'notification-dispatch')?.probe).toBe(probe);
   });
 
   it('[TRV-25] leaves the Lot 2 tasks out while EGOSCOPE_LOT is 1, the lot that the build serves by default', async () => {
