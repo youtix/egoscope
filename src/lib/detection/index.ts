@@ -52,6 +52,7 @@ export type { ClassificationIncidentSummary, NearestPlayer, QueueSummary } from 
 // classification-chain.ts: classificationChain; wakeQueue stays internal
 export { classificationChain } from './classification-chain';
 // classify.ts: the classification of one item through the language-model chain (no operation of its own exposed)
+// classify-outcomes.ts is internal to the module (what the answers make of each part, DET-22): nothing of it is exported here.
 // grouping.ts: the grouping of the facts into events (no operation of its own exposed), with
 // grouping-plan.ts, grouping-coverage.ts, grouping-checks.ts, grouping-create.ts and
 // grouping-reference.ts, split for their size

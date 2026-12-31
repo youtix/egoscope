@@ -1,4 +1,5 @@
 export { createChain } from './chain';
+export { hasAnswer } from './errors';
 export type { LanguageModelError } from './errors';
 export { createFakeLanguageModel, createFakeProvider } from './fake';
 export type {
