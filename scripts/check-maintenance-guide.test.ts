@@ -46,7 +46,15 @@ describe('missingFrom', () => {
         'read -rs DATABASE_URL && export DATABASE_URL',
         'bun --no-env-file scripts/restore.ts \\',
         '  --backup <name>',
+        'bun --silent run db:migrate > migration.log 2>&1',
+        './scripts/restore.ts <file>; node ./scripts/restore.ts; bash; exit',
       ),
+      'The same in one span, cut by the end of a line: `bun run',
+      'db:migrate`, or with spaces: `bun run  --silent  db:migrate`.',
+      '',
+      '~~~~bash title="Terminal"',
+      'bun run db:migrate',
+      '~~~~',
     ].join('\n');
 
     expect(missingFrom(guide, FACTS)).toStrictEqual([]);
@@ -69,8 +77,65 @@ describe('missingFrom', () => {
     ['a program', shell('pg_restore <file>'), 'program pg_restore'],
     ['a program after another', shell('git fetch origin && psql'), 'program psql'],
     ['a command of bun', shell('bun restore <file>'), 'command bun restore'],
+    ['a program started in the background', shell('git fetch origin & psql'), 'program psql'],
+    ['a program of a titled block', '```sh title="Terminal"\npsql\n```', 'program psql'],
+    [
+      'a program of the block after a titled one',
+      `\`\`\`sh title="Terminal"\ngit status\n\`\`\`\n\n${shell('pg_restore x')}`,
+      'program pg_restore',
+    ],
+    ['a script cut by the end of a line', 'Run `bun run\ndb:rollback`.', 'script db:rollback'],
+    ['a script after two spaces', 'Run `bun run  db:rollback`.', 'script db:rollback'],
+    ['a script cut by a continuation', shell('bun run \\', '  db:rollback'), 'script db:rollback'],
+    [
+      'a script after an option of bun',
+      shell('bun --silent run db:rollback'),
+      'script db:rollback',
+    ],
+    [
+      'a command after an option of bun',
+      'Run `bun --silent db:rollback`.',
+      'command bun db:rollback',
+    ],
+    ['a file that node runs', 'Run `node tools/rollback.mjs`.', 'file tools/rollback.mjs'],
+    ['a file that bun runs', shell('bun tools/rollback.ts'), 'file tools/rollback.ts'],
+    ['a file that bash runs', shell('bash tools/rollback.sh'), 'file tools/rollback.sh'],
+    ['a file run by its path', shell('./tools/rollback.sh'), 'file tools/rollback.sh'],
+    ['a file of ./scripts/', 'Run `./scripts/rollback.ts`.', 'file scripts/rollback.ts'],
+    [
+      'a file of scripts/ behind a link',
+      'Read [it](../../scripts/rollback.ts).',
+      'file scripts/rollback.ts',
+    ],
   ])('[TRV-77] names %s that does not exist', (_what, guide, missing) => {
     expect(missingFrom(guide, FACTS)).toStrictEqual([missing]);
+  });
+
+  it.each([
+    ['a console block', '```console\n$ psql\n```', 'block console'],
+    ['a shell-session block', '```shell-session\n$ pg_restore x\n```', 'block shell-session'],
+    ['a block without a language', '```\npsql\n```', 'block without a language'],
+    ['a block inside a quotation', '> ```sh', 'fence > ```sh'],
+    ['a block that nothing closes', '```text\nDone.', 'fence that nothing closes'],
+    ['an unknown option of bun', shell('bun --eval 1'), 'option --eval of bun'],
+    [
+      'an unknown option of node',
+      shell('node --import scripts/restore.ts tools/x.mjs'),
+      'option --import of node',
+    ],
+    [
+      'an unknown option of bun run',
+      shell('bun run --preload scripts/restore.ts tools/x.ts'),
+      'option --preload of bun',
+    ],
+    ['an unknown option of bash', shell('bash -c psql'), 'option -c of bash'],
+    [
+      'a command inside another',
+      shell('export DATABASE_URL=$(psql)'),
+      'substitution in export DATABASE_URL=$(psql)',
+    ],
+  ])('[TRV-77] reports %s, which it cannot read', (_what, guide, unreadable) => {
+    expect(missingFrom(guide, FACTS)).toStrictEqual([unreadable]);
   });
 
   it('[TRV-77] names each missing thing once, and leaves the output of a command alone', () => {
@@ -97,6 +162,13 @@ describe('sectionOf', () => {
     expect(sectionOf(guide, 'One')).toBe('\nFirst.\n\n### Inside\n\nMore.\n');
     expect(sectionOf(guide, 'Two')).toBe('\nSecond.\n');
     expect(sectionOf(guide, 'Three')).toBeNull();
+  });
+
+  it('takes no comment of a shell block for a heading', () => {
+    const guide = `## One\n\n${shell('# Two', 'git status')}\nAfter.\n\n## Two\n\nSecond.`;
+
+    expect(sectionOf(guide, 'One')).toBe(`\n${shell('# Two', 'git status')}\nAfter.\n`);
+    expect(sectionOf(guide, 'Two')).toBe('\nSecond.');
   });
 });
 
@@ -182,6 +254,26 @@ describe('docs/guide/maintenance.md', () => {
     expect(PROSE).toContain(
       '**Every session ended**, with the reason `restored`. At its next contact, each device is told "Data restored" and erases what it held, drafts typed offline included.',
     );
+  });
+
+  it('[TRV-77] [TRV-52] [CL-TRV-05] says that a full export is not encrypted, where it is downloaded and where it is restored', () => {
+    const care =
+      'keep it in a private place, outside the repository, and delete it once the installation check passes.';
+
+    for (const title of ['Restore a backup', 'Replace a service']) {
+      const text = section(title).replaceAll(/\s+/gu, ' ');
+      expect(text).toContain('is **not encrypted**');
+      expect(text).toContain(care);
+    }
+  });
+
+  it('[TRV-77] warns, in each move to a new database, that what is entered before the new deployment is lost', () => {
+    const warning =
+      'the old database, and whatever is entered there is lost: do not use the app yet.';
+
+    for (const title of ['Roll back to the previous version', 'Restore a backup']) {
+      expect(section(title).replaceAll(/\s+/gu, ' ')).toContain(warning);
+    }
   });
 
   it('[TRV-78] states the one environment, the previews without a database, and the mandatory backup and rollback', () => {

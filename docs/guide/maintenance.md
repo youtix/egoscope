@@ -139,9 +139,9 @@ code of the previous version, the only one that reads a backup of its structure.
 6. Read the [summary](#read-the-summary).
 7. In Vercel, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` of the Production environment to the new
    database. A variable takes effect only at the next deployment.
-8. Once the checks of the pull request pass, resume the project and merge it at once. Until its deployment is ready, the version you
-   are leaving serves the old database, and whatever is entered there is lost: do not use the app
-   yet.
+8. Once the checks of the pull request pass, resume the project and merge it at once. Until its
+   deployment is ready, the version you are leaving serves the old database, and whatever is entered
+   there is lost: do not use the app yet.
 9. Log in with the initial password and choose a new one.
 10. Select "Check installation" on the status screen.
 11. Delete the old database only once that check passes.
@@ -158,7 +158,16 @@ code you run it from. A developer runs it by hand, from a clean clone at the dep
   withdrawal ledger first.
 
 Everything changed after the date of the file is lost, except the withdrawals and the player deletions
-that the ledger applies again. To restore:
+that the ledger applies again.
+
+A backup is encrypted. A full export is **not encrypted**: whoever holds the file reads all the data
+in it. If you use one, keep it in a private place, outside the repository, and delete it once the
+installation check passes.
+
+A restore into the current database cannot be undone. Before you start, download a full export of
+its present state from the status screen, so that you can come back from the wrong file.
+
+To restore:
 
 1. Stop the app, as in step 1 of
    [the rollback after a change of the structure](#the-update-changed-the-structure). Whatever it
@@ -173,8 +182,10 @@ that the ledger applies again. To restore:
    ```
 
 5. Read the [summary](#read-the-summary).
-6. After a restore into a new database, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to it in
-   Vercel, resume the project, then deploy again. Into the current database, resume the project.
+6. After a restore into the current database, resume the project. After a restore into a new one, set
+   `DATABASE_URL` and `DATABASE_URL_UNPOOLED` to it in Vercel, resume the project and deploy again at
+   once. Until that deployment is ready, the one before it serves the old database, and whatever is
+   entered there is lost: do not use the app yet.
 7. Log in, then select "Check installation" on the status screen: the check also rewrites the plan of
    the scheduled tasks.
 
@@ -187,7 +198,7 @@ The command reads its environment only, never a .env file.
 | `DATABASE_URL`                   | Always                                   | The pooled address of the database to restore into                                                                                                                            |
 | `DATABASE_URL_UNPOOLED`          | Always                                   | The direct address of the same database                                                                                                                                       |
 | `FINGERPRINT_KEY`                | Always                                   | The value that the installation uses. The command refuses to run without it; under another value, it finds nothing to withdraw or delete again                                |
-| `BACKUP_ENCRYPTION_KEY`          | For a backup, not for a full export      | The key that the backup was made with, even if the installation has another one since                                                                                         |
+| `BACKUP_ENCRYPTION_KEY`          | For a backup; a full export has none     | The key that the backup was made with, even if the installation has another one since                                                                                         |
 | `INITIAL_PASSWORD`               | For a database without an account        | The same value as in Vercel. If they differ, the value in Vercel becomes the password at the first login. If you cannot read it any more, set a new one there and use it here |
 | `PREVIOUS_DATABASE_URL_UNPOOLED` | For a new database, if there is one left | The direct address of the database that the installation leaves                                                                                                               |
 | `BACKUP_GITHUB_REPOSITORY`       | With `--backup`                          | The backup repository, as in Vercel                                                                                                                                           |
@@ -276,10 +287,14 @@ For any other secret, follow the table
 
 ## Replace a service
 
-In general: download the full export from the status screen, create the new service, restore the data
-into it if it holds any, set the new configuration in Vercel and deploy, then select "Check
-installation". Delete the old service only once that check passes. The section "Replaceable by" of each
-sheet names the alternatives and gives the exact steps, and wins over this summary.
+In general: stop using the app if the service holds data, since whatever is written after the export is
+lost; download the full export from the status screen, create the new service, restore the data into
+it, set the new configuration in Vercel and deploy, then select "Check installation". Delete the old
+service only once that check passes. The section "Replaceable by" of each sheet names the alternatives
+and gives the exact steps, and wins over this summary.
+
+The full export is **not encrypted**, unlike a backup: keep it in a private place, outside the
+repository, and delete it once the installation check passes.
 
 **Database** ([steps](../services/database.md#replaceable-by)). Any hosted Postgres that accepts
 `sslmode=verify-full`, with no change to the code. The full export is restored into the new database
@@ -306,7 +321,8 @@ the app's own interface and holds no data to move. A provider other than the two
 adapter.
 
 **Notifications** ([steps](../services/telegram.md#replaceable-by)). Telegram itself is not replaced,
-only its bot: create a new one, set `TELEGRAM_BOT_TOKEN`, deploy, then link the conversation again.
+only its bot: create a new one, set `TELEGRAM_BOT_TOKEN`, deploy, select "Check installation", which
+registers the webhook of the new bot, then link the conversation again.
 
 ## Development tools: two behaviors of Stryker
 
