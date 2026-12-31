@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import {
   cutConnection,
   expectOfflineScreen,
@@ -10,6 +10,8 @@ import {
 } from './assert-states';
 import { WATCHED_ASSERTION_MS } from './crawl';
 import { LOT_1_ROUTES } from './routes';
+
+import type { Lot1Route } from './routes';
 
 // The accessibility watch reads the parameters screen, the longest, several times in its test:
 // three times Playwright's thirty seconds, as in scope.spec.ts.
@@ -28,7 +30,7 @@ test.describe('the Lot 1 routes offline', () => {
       page,
       instance,
     }) => {
-      await openWithWorker(page);
+      await openWithWorker(page, route);
       const { address } = await visitWhole(page, instance.seed, route);
       await waitForCopy(page, route, address);
 
@@ -79,12 +81,13 @@ test.describe('a player of the test offline', () => {
   }) => {
     const { player } = await instance.seed('own-player-with-cases');
     const typed = `${player.name} typed`;
-    await openWithWorker(page);
-    await visitWhole(page, instance.seed, {
+    const editPlayer: Lot1Route = {
       name: 'editPlayer',
       heading: 'Edit identity',
       address: `/players/${player.id}/edit`,
-    });
+    };
+    await openWithWorker(page, editPlayer);
+    await visitWhole(page, instance.seed, editPlayer);
     const name = page.getByRole('textbox', { name: 'Name', exact: true });
     const save = page.getByRole('button', { name: 'Save the identity', exact: true });
     await name.fill(typed);

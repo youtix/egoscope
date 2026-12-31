@@ -1,6 +1,6 @@
 import { definition, sentence } from '@/lib/wording';
 
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import {
   bettingProblems,
   frenchProblems,

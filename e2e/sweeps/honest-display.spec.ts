@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import { readHonesty, valuesOf } from './assert-honest';
 import { visit } from './crawl';
 import { LOT_1_ROUTES } from './routes';

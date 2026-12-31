@@ -1,5 +1,5 @@
 import { pageWith } from '../fixtures/probe-pages';
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import { overflows, signedFigures, unreachable, unseen, unspoken } from './assert-accessibility';
 import { visit, WATCHED_ASSERTION_MS } from './crawl';
 import { LOT_1_ROUTES } from './routes';

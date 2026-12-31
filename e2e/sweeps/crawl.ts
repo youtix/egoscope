@@ -6,7 +6,7 @@
  */
 import { errors } from '@playwright/test';
 
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 
 import type { Lot1Route, ObjectRoute, Seed } from './routes';
 import type { Page } from '@playwright/test';
