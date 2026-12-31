@@ -10,7 +10,7 @@ import { getParams } from '@/lib/params';
 import { now, userDay } from '@/lib/time';
 
 import type { Database, Transaction } from '@/lib/db';
-import type { IsoDate } from '@/lib/time';
+import type { EpochMs, IsoDate } from '@/lib/time';
 
 /** A connection or the caller's transaction, to read or write through. */
 type Executor = Database | Transaction;
@@ -21,10 +21,10 @@ type Executor = Database | Transaction;
 // DAYS_PER_QUARTER, which `@/lib/params` does not export; a test ties the two.
 const EXPOSURE_RETENTION_DAYS = 90;
 
-/** The owner's day of the present instant, in `display.timeZone` (TRV-72). */
-async function ownerToday(db: Executor): Promise<IsoDate> {
+/** The owner's day of the instant `at`, in `display.timeZone` (TRV-72). */
+async function ownerToday(db: Executor, at: EpochMs): Promise<IsoDate> {
   const params = await getParams(db);
-  return userDay(now(), params.get('display.timeZone'));
+  return userDay(at, params.get('display.timeZone'));
 }
 
 /** The calendar date `days` days before `day`, as SQL computes it on a `date`. */
@@ -78,12 +78,13 @@ export async function exposure(db: Executor, playerId: string): Promise<number> 
 }
 
 /**
- * Deletes the exposure counts more than 90 days old, the owner's today aside, the largest
+ * Deletes the exposure counts more than 90 days old, the owner's day of `at` aside, the largest
  * period the indicator may be set to (CL-JOU-19, CL-TRV-16): the daily purge's step for
- * detection's counts. Gives the number of daily counts deleted.
+ * detection's counts, which gives the instant of its pass. Gives the number of daily counts
+ * deleted.
  */
-export async function purgeExpiredExposure(db: Executor): Promise<number> {
-  const oldestKept = daysBefore(await ownerToday(db), EXPOSURE_RETENTION_DAYS);
+export async function purgeExpiredExposure(db: Executor, at: EpochMs): Promise<number> {
+  const oldestKept = daysBefore(await ownerToday(db, at), EXPOSURE_RETENTION_DAYS);
   const deleted = await db
     .delete(exposureCounts)
     .where(lt(exposureCounts.countedOn, oldestKept))

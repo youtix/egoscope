@@ -147,6 +147,7 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('sensitivity/manual-decisions', 'case_excluded', 'case_reinstated'),
   ...provenBy('tasks/installation-check', 'installation_check_passed', 'installation_check_failed'),
   ...provenBy('tasks/purge', 'data_purged'),
+  ...provenBy('tasks/purge-lot2', 'press_articles_purged'),
   ...provenBy('taxonomy/criterion-switch', 'criterion_switch_changed'),
   ...provenBy('taxonomy/lifecycle', 'type_rejected', 'type_reopened'),
   ...provenBy('taxonomy/merge', 'types_merged'),
@@ -168,7 +169,6 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...toCome('#981', 'telegram_test_message_failed'),
   ...toCome('#154', 'alert_sheet_produced'),
   ...toCome('#218', 'alert_sheet_event_added'),
-  ...toCome('#902', 'press_articles_purged'),
   ...toCome(
     '#247',
     'article_classified_by_hand',

@@ -33,6 +33,8 @@ const DAY_BEFORE_WINDOW = toIsoDate('2026-11-08');
 const CITING_ARTICLES = 12;
 const TWENTY_DAYS_MS = 20 * 86_400_000;
 const TWENTY_DAYS_AGO = toIsoDate('2026-11-18');
+// An instant two days after the clock's: 10 December in New York.
+const TWO_DAYS_MS = 2 * 86_400_000;
 // The purge's boundary: 90 days before the owner's today is kept, 91 days is not.
 const NINETY_DAYS_AGO = toIsoDate('2026-09-09');
 const NINETY_ONE_DAYS_AGO = toIsoDate('2026-09-08');
@@ -121,12 +123,20 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await count(FIRST, NINETY_DAYS_AGO, 3);
     await count(FIRST, TODAY, 4);
 
-    await expect(purgeExpiredExposure(db)).resolves.toBe(2);
+    await expect(purgeExpiredExposure(db, NOW)).resolves.toBe(2);
     await expect(daysOf(FIRST)).resolves.toStrictEqual([
       { day: NINETY_DAYS_AGO, articles: 3 },
       { day: TODAY, articles: 4 },
     ]);
     await expect(daysOf(SECOND)).resolves.toStrictEqual([]);
+  });
+
+  it('[CL-JOU-19] [CL-TRV-16] counts the 90 days from the owner’s day of the instant it is given, not from the clock', async () => {
+    await count(FIRST, NINETY_DAYS_AGO, 3);
+    await count(FIRST, TODAY, 4);
+
+    await expect(purgeExpiredExposure(db, toEpochMs(NOW + TWO_DAYS_MS))).resolves.toBe(1);
+    await expect(daysOf(FIRST)).resolves.toStrictEqual([{ day: TODAY, articles: 4 }]);
   });
 
   it('[CL-JOU-19] [CL-TRV-16] keeps the counts for the largest period that the registry allows, 90 days', async () => {
@@ -141,7 +151,7 @@ describe('exposure', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       expectedVersion: 1,
     });
     await count(FIRST, toIsoDate('2026-09-10'), 5);
-    await purgeExpiredExposure(db);
+    await purgeExpiredExposure(db, NOW);
 
     expect([largest.ok, beyond.ok ? null : beyond.error.kind]).toStrictEqual([
       true,
