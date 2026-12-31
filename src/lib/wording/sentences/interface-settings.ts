@@ -89,5 +89,33 @@ export const interfaceSettingsSentences = {
   stillLoggedIn: 'You are still logged in',
   logOutNotDone: 'The app cannot log you out right now: try again in a few minutes.',
 
+  // The Telegram link of the notification settings, /settings/notifications (TEL-28, TEL-30,
+  // TEL-32): its title; the sentence of each state; the last successful send, or that none is
+  // on record, which stays true after an unlinking empties it, and the failed messages; the
+  // unlinking, its confirmation and its outcome; and what the app cannot read or do
+  telegramLink: 'Telegram link',
+  telegramNotLinked:
+    'Telegram not linked: the app sends no message, and the rest of the app works as usual.',
+  telegramCodeValidUntil: 'The link code is valid until {date}.',
+  telegramSendsToChat: 'The app sends its messages to the linked chat.',
+  telegramOtherCodeWaits:
+    'A link code is waiting: if another chat confirms it before {date}, it takes the place of this one.',
+  telegramNothingSent: 'Nothing is sent: link a chat again to receive the messages.',
+  telegramLastSend: 'Last successful send',
+  telegramNoSend: 'None on record',
+  telegramFailedMessages: 'Failed messages',
+  unlinkTelegram: 'Unlink',
+  unlinkTelegramTitle: 'Unlink Telegram?',
+  unlinkTelegramDescription:
+    'All sending stops, the messages not sent yet are discarded, and a link code that waits is cancelled. You can link a chat again.',
+  unlinkTelegramConfirm: 'Unlink Telegram',
+  keepTelegramLink: 'Keep the link',
+  telegramUnlinked: 'Telegram unlinked: the app sends no message any more.',
+  telegramAlreadyUnlinked: 'Telegram was already unlinked.',
+  telegramNotUnlinked: 'Telegram was not unlinked',
+  telegramUnlinkNotDone: 'The app cannot unlink Telegram right now: try again in a few minutes.',
+  telegramLinkNotRead:
+    'The app cannot read the Telegram link right now: try again in a few minutes.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
