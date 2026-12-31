@@ -216,6 +216,7 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
 
     const { drafts } = await draftsAt(
       [
+        factOf('incident_opened', { incidentId: 9999 }),
         factOf('alert_sheet_produced', { lot2SubjectId: sheet.id }),
         factOf('alert_sheet_updated', { lot2SubjectId: update.id }),
         factOf('alert_sheet_updated', { lot2SubjectId: bare.id }),
@@ -236,12 +237,22 @@ describe('the subjects of the facts', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
       ),
       expected('alert_update', { alertSheetUpdateId: bare.id }, ofSheet),
     ]);
-    // Each fact holds its sheet and its sections before the sheet is read.
-    const lock =
-      'select "alert_sheet_sections"."id" from "alert_sheets" inner join "alert_sheet_sections" on "alert_sheet_sections"."alert_sheet_id" = "alert_sheets"."id" where "alert_sheets"."id" = $1 order by "alert_sheet_sections"."id" asc for update';
-    const firstSheetRead = statements.find((text) => text.includes(' from "alert_sheets"'));
-    expect(statements.filter((text) => text === lock)).toHaveLength(3);
-    expect(firstSheetRead).toBe(lock);
+    // The player, then the sheet once for its three facts, before any read of a subject.
+    const playerLock =
+      'select "id" from "followed_players" where "followed_players"."id" in ($1) order by "followed_players"."id" asc for share';
+    const sheetLock =
+      'select "alert_sheet_sections"."id" from "alert_sheets" inner join "alert_sheet_sections" on "alert_sheet_sections"."alert_sheet_id" = "alert_sheets"."id" where "alert_sheets"."id" in ($1) order by "alert_sheets"."id" asc, "alert_sheet_sections"."id" asc for update';
+    expect(statements.filter((text) => / for (?:update|share)/u.test(text))).toStrictEqual([
+      playerLock,
+      sheetLock,
+    ]);
+    const held = statements.indexOf(sheetLock);
+    const firstIncidentRead = statements.findIndex((text) => text.includes('"incidents"'));
+    const firstSheetRead = statements.findIndex((text) =>
+      text.includes('from "alert_sheets" inner join "followed_players"'),
+    );
+    expect(firstIncidentRead).toBeGreaterThan(held);
+    expect(firstSheetRead).toBeGreaterThan(held);
   });
 
   it('[TEL-13] [TEL-38] names a tracked result with its case, its player, its measured game and the detected events of its case, never a historical one', async () => {
