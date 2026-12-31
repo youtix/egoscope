@@ -9,6 +9,7 @@ import { toEpochMs } from '@/lib/time';
 
 import { RestoreSection } from './backups-restore-section';
 import { BackupsSection } from './backups-section';
+import { ClassificationSection } from './classification-section';
 import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
 import { startInstallationCheck } from './installation-check-actions';
@@ -51,6 +52,9 @@ vi.mock(import('./incidents-section'), () => ({
   IncidentsSection: vi.fn<typeof IncidentsSection>(),
 }));
 vi.mock(import('./pending-section'), () => ({ PendingSection: vi.fn<typeof PendingSection>() }));
+vi.mock(import('./classification-section'), () => ({
+  ClassificationSection: vi.fn<typeof ClassificationSection>(),
+}));
 vi.mock(import('./installation-check-section'), () => ({
   InstallationCheckSection: vi.fn<typeof InstallationCheckSection>(),
 }));
@@ -69,6 +73,7 @@ const SECTIONS = [
   ServicesSection,
   IncidentsSection,
   PendingSection,
+  ClassificationSection,
   InstallationCheckSection,
   QuotasSection,
   StorageSection,
@@ -124,6 +129,19 @@ describe('AppStatusPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       tasks: registry().map(({ key }) => key),
       run: runTaskNow,
     });
+  });
+
+  it('[TRV-46] [DET-11] shows the classification queue right after the pending work, before the tasks to run by hand', async () => {
+    render(await AppStatusPage());
+
+    const [pending = 0, classification = 0, runTask = 0] = [
+      PendingSection,
+      ClassificationSection,
+      RunTaskSection,
+    ].map((section) => vi.mocked(section).mock.invocationCallOrder[0]);
+    expect(pending).toBeGreaterThan(0);
+    expect(classification).toBeGreaterThan(pending);
+    expect(runTask).toBeGreaterThan(classification);
   });
 
   it('[TRV-47] gives the installation check its action and the owner’s zone, in which it writes its date', async () => {
