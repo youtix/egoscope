@@ -187,8 +187,9 @@ describe('what a send holds', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     );
     expect(onRows).toStrictEqual([
       expect.stringMatching(/^select .* from "telegram_links" for update$/u),
-      expect.stringMatching(/^update "notification_messages" set "status" = /u),
-      expect.stringMatching(/^update "notification_messages" set "status" = /u),
+      expect.stringMatching(
+        /^select .* from "notification_messages" .* order by "notification_messages"\."id" asc for update$/u,
+      ),
       expect.stringMatching(
         /^select .* from "notification_messages" where "notification_messages"\."id" = \$1 for update$/u,
       ),
