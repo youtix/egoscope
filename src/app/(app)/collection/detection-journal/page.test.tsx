@@ -96,16 +96,32 @@ describe('DetectionJournalPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const DetectionJournalPage = await pageOfLot('2');
     getDb.mockResolvedValue({ ok: true, db: database.db });
     const cases = [
-      [{ page: '9' }, '/collection/detection-journal?from=&to=&page=1'],
-      [
-        { from: DAY, to: DAY, page: '9' },
-        `/collection/detection-journal?from=${DAY}&to=${DAY}&page=1`,
-      ],
+      [{}, '/collection/detection-journal?from=&to=&page=1'],
+      [{ from: DAY, to: DAY }, `/collection/detection-journal?from=${DAY}&to=${DAY}&page=1`],
     ] as const;
 
-    for (const [params, href] of cases) {
+    for (const [period, href] of cases) {
+      // The premise: the same read lists the three runs on its first page.
+      const { unmount: leaveFirstPage } = render(
+        await DetectionJournalPage({ params: NO_PARAMS, searchParams: Promise.resolve(period) }),
+      );
+      const runs = screen.getByRole('list', { name: 'Detection runs' });
+      expect(
+        within(runs)
+          .getAllByText(/^Event detection, started /u)
+          .map((title) => title.textContent),
+      ).toStrictEqual([
+        'Event detection, started Wed 18 Nov 2026, 01:30',
+        'Event detection, started Wed 18 Nov 2026, 01:29',
+        'Event detection, started Wed 18 Nov 2026, 01:28',
+      ]);
+      leaveFirstPage();
+
       const { unmount } = render(
-        await DetectionJournalPage({ params: NO_PARAMS, searchParams: Promise.resolve(params) }),
+        await DetectionJournalPage({
+          params: NO_PARAMS,
+          searchParams: Promise.resolve({ ...period, page: '9' }),
+        }),
       );
 
       expect(screen.getByRole('heading', { level: 2, name: 'This page has no run' })).toBeVisible();
