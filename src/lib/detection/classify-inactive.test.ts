@@ -31,7 +31,12 @@ async function article(db: Database, title: string): Promise<Readonly<{ articleI
   const source = await insertPressSource(db);
   const written = await insertArticle(db, {
     pressSourceId: source.id,
-    overrides: { title, titleKey: title.toLowerCase(), firstCollectedAt: COLLECTED },
+    overrides: {
+      title,
+      titleKey: title.toLowerCase(),
+      retainedPublishedAt: COLLECTED,
+      firstCollectedAt: COLLECTED,
+    },
   });
   return { articleId: written.id };
 }

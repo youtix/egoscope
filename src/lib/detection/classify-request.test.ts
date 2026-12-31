@@ -70,6 +70,7 @@ async function article(db: Database, zone: string | null): Promise<Omit<World, '
       title: 'Vale and Brook trade words',
       titleKey: 'vale and brook trade words',
       excerpt: 'The two players answered each other after practice.',
+      outletName: 'Courtside Daily',
       retainedPublishedAt: new Date(PUBLISHED),
       firstCollectedAt: COLLECTED,
     },
@@ -203,6 +204,8 @@ describe(
       const [team] = await db.select({ id: teams.id }).from(teams).limit(1);
       await follow(db, 'p01', { displayName: 'Orrin Vale', currentTeamId: team?.id });
       await follow(db, 'p02', { displayName: 'Tavish Brook' });
+      // Followed and active, but the article does not name this player.
+      await follow(db, 'p04', { displayName: 'Dario Quint' });
       await follow(db, 'p07', { displayName: 'Lio Marchetti', status: 'paused' });
       await db.insert(playerNameVariants).values([
         { playerId: ACTIVE, kind: 'nickname', text: 'The Anchor', normalizedText: 'the anchor' },
