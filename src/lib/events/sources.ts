@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { eq, inArray, max, sql } from 'drizzle-orm';
+import { and, eq, inArray, max, notInArray, sql } from 'drizzle-orm';
 
 import { eventSources } from '@/lib/db';
 import { err, ok } from '@/lib/result';
@@ -138,25 +138,63 @@ export async function putInSourceOrder(
     .from(ranked);
 }
 
+/** The position of the last source of the event, 0 when it has none. */
+async function lastPosition(tx: Transaction, playerEventId: number): Promise<number> {
+  const [last] = await tx
+    .select({ position: max(eventSources.position) })
+    .from(eventSources)
+    .where(eq(eventSources.playerEventId, playerEventId));
+  return last?.position ?? 0;
+}
+
 /**
- * Adds sources to a recorded event, the only way any module writes one (module map
- * §1.2 rule 7): each link and title exactly as given, never trimmed nor rewritten, with
- * its outlet, its publication date and, when it had a time, its instant and offset,
- * and no excerpt of the article (DSN-06, DSN-08, CL-IMP-09). The event's sources are
- * then numbered in the order of CL-IMP-16. Gives the identifiers of the added sources,
- * in the order given.
+ * Adds sources to a recorded event, the only way any module adds one (module map §1.2
+ * rule 7), while `moveSources` hands recorded ones to another event: each link and title
+ * exactly as given, never trimmed nor rewritten, with its outlet, its publication date and,
+ * when it had a time, its instant and offset, and no excerpt of the article (DSN-06,
+ * DSN-08, CL-IMP-09). The event's sources are then numbered in the order of CL-IMP-16.
+ * Gives the identifiers of the added sources, in the order given.
  */
 export async function addSources(
   tx: Transaction,
   addition: SourceAddition,
 ): Promise<readonly number[]> {
-  const [last] = await tx
-    .select({ position: max(eventSources.position) })
-    .from(eventSources)
-    .where(eq(eventSources.playerEventId, addition.playerEventId));
-  const ids = await insertSourceRows(tx, sourceRows(addition, (last?.position ?? 0) + 1));
+  const last = await lastPosition(tx, addition.playerEventId);
+  const ids = await insertSourceRows(tx, sourceRows(addition, last + 1));
   await putInSourceOrder(tx, [addition.playerEventId]);
   return ids;
+}
+
+/**
+ * Hands the sources of the event `fromEventId` to the event `intoEventId`, for the merge of
+ * two detected events (DET-47, CL-DET-32): the rows themselves move, each with everything it
+ * holds, its precision, its added instant and its link check included. A source whose
+ * cleaned link the second event already holds stays where it is, to go with its event, and
+ * the second event's own row does not change. The second event's sources are then numbered
+ * in the order of CL-IMP-16, its own before the moved ones at a full tie. It writes no
+ * correction, since its caller traces the merge, and locks nothing: the caller holds the
+ * row of the player, then both event rows, locked in ascending id.
+ */
+export async function moveSources(
+  tx: Transaction,
+  fromEventId: number,
+  intoEventId: number,
+): Promise<void> {
+  const last = await lastPosition(tx, intoEventId);
+  const heldLinks = tx
+    .select({ cleanedUrl: eventSources.cleanedUrl })
+    .from(eventSources)
+    .where(eq(eventSources.playerEventId, intoEventId));
+  await tx
+    .update(eventSources)
+    .set({ playerEventId: intoEventId, position: sql`${eventSources.position} + ${last}` })
+    .where(
+      and(
+        eq(eventSources.playerEventId, fromEventId),
+        notInArray(eventSources.cleanedUrl, heldLinks),
+      ),
+    );
+  await putInSourceOrder(tx, [intoEventId]);
 }
 
 /** Applies `values` to the source `sourceId`, or says that it is gone. */

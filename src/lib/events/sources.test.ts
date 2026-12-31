@@ -1,8 +1,11 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createTestDatabase } from '@/lib/db';
+import { createTestDatabase, eventSources } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
+  insertEventSource,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -12,11 +15,12 @@ import {
 import { fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { getEvent, uncheckedSources } from './queries';
-import { addSources, recordLinkCheck, recordSpotCheck } from './sources';
+import { addSources, moveSources, recordLinkCheck, recordSpotCheck } from './sources';
 
 import type { NewSource } from './sources';
 import type { PlayerEventSource } from './views';
 import type { Database } from '@/lib/db';
+import type { EventSourceRow } from '@/lib/testing';
 import type { FixedClock } from '@/lib/time';
 
 const START = toEpochMs(Date.UTC(2026, 10, 25, 9, 0));
@@ -75,6 +79,42 @@ describe('the sources of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
     const playerEvent = await getEvent(db, playerEventId);
     return playerEvent?.origin === 'historical' ? playerEvent.sources : [];
   }
+
+  /** A detected event of the player, with no source yet. */
+  async function aDetectedEvent(): Promise<number> {
+    const { id } = await insertDetectedEvent(db, { playerId });
+    return id;
+  }
+
+  /** A source the owner supplied, published on 17 November 2026 at `hour` UTC, no zone given. */
+  async function supply(
+    playerEventId: number,
+    name: string,
+    { hour, ...columns }: Partial<EventSourceRow> & Readonly<{ hour: number }>,
+  ): Promise<EventSourceRow> {
+    return insertEventSource(db, {
+      playerEventId,
+      overrides: {
+        url: `https://news.example.test/${name}?from=feed`,
+        cleanedUrl: `https://news.example.test/${name}`,
+        title: `Article ${name}`,
+        publicationDateOn: '2026-11-17',
+        publicationAt: new Date(Date.UTC(2026, 10, 17, hour)),
+        publicationPrecision: 'exact',
+        ...columns,
+      },
+    });
+  }
+
+  const rowsOf = async (playerEventId: number) =>
+    db
+      .select()
+      .from(eventSources)
+      .where(eq(eventSources.playerEventId, playerEventId))
+      .orderBy(eventSources.position);
+
+  const move = async (from: number, into: number) =>
+    db.transaction(async (tx) => moveSources(tx, from, into));
 
   it('[DSN-08] keeps each link and title exactly as given, with its outlet and publication date', async () => {
     const playerEventId = await anEvent();
@@ -204,5 +244,74 @@ describe('the sources of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
 
     expect(added).toStrictEqual([]);
     expect(playerEvent).toMatchObject({ origin: 'historical', sources: [] });
+  });
+
+  it('[DET-47] [CL-DET-32] [CL-IMP-16] moves each source with everything it holds, numbered by date among the kept event’s own', async () => {
+    const [absorbed, kept] = [await aDetectedEvent(), await aDetectedEvent()];
+    const noon = await supply(kept, 'noon', { hour: 12, position: 1 });
+    const evening = await supply(kept, 'evening', { hour: 18, position: 2 });
+    const morning = await supply(absorbed, 'morning', {
+      hour: 8,
+      position: 1,
+      outlet: null,
+      publicationPrecision: 'approximate',
+      addedAt: new Date(START - MINUTE),
+      linkStatus: 'not_found',
+      linkCheckedAt: new Date(START - MINUTE / 2),
+    });
+    const afternoon = await supply(absorbed, 'afternoon', {
+      hour: 15,
+      position: 2,
+      publicationOffsetMinutes: 60,
+    });
+    await move(absorbed, kept);
+    expect(await rowsOf(kept)).toStrictEqual([
+      { ...morning, playerEventId: kept, position: 1 },
+      { ...noon, position: 2 },
+      { ...afternoon, playerEventId: kept, position: 3 },
+      { ...evening, position: 4 },
+    ]);
+    expect(await rowsOf(absorbed)).toStrictEqual([]);
+  });
+
+  it('[DET-47] [CL-DET-32] leaves where it was a link that the kept event already holds, whose own row is unchanged', async () => {
+    const [absorbed, kept] = [await aDetectedEvent(), await aDetectedEvent()];
+    const own = await supply(kept, 'shared', { hour: 14 });
+    const double = await supply(absorbed, 'shared', { hour: 11, title: 'Retyped' });
+    await move(absorbed, kept);
+    expect(await rowsOf(kept)).toStrictEqual([own]);
+    expect(await rowsOf(absorbed)).toStrictEqual([double]);
+  });
+
+  it('[DET-47] changes nothing for an event without a source, nor on a third event', async () => {
+    const [absorbed, kept, third] = [
+      await aDetectedEvent(),
+      await aDetectedEvent(),
+      await aDetectedEvent(),
+    ];
+    const own = await supply(kept, 'own', { hour: 12 });
+    const others = await supply(third, 'others', { hour: 9, position: 3 });
+    await move(absorbed, kept);
+    expect(await rowsOf(kept)).toStrictEqual([own]);
+    expect(await rowsOf(third)).toStrictEqual([others]);
+  });
+
+  it('[DET-47] [CL-IMP-16] places a moved source after the kept event’s own at a full tie, though a third event holds its link', async () => {
+    const [absorbed, kept, third] = [
+      await aDetectedEvent(),
+      await aDetectedEvent(),
+      await aDetectedEvent(),
+    ];
+    const first = await supply(kept, 'first', { hour: 9, position: 1 });
+    const tied = await supply(kept, 'tied', { hour: 12, position: 2 });
+    const moved = await supply(absorbed, 'moved', { hour: 12, position: 1 });
+    const others = await supply(third, 'moved', { hour: 12, position: 1 });
+    await move(absorbed, kept);
+    expect(await rowsOf(kept)).toStrictEqual([
+      first,
+      tied,
+      { ...moved, playerEventId: kept, position: 3 },
+    ]);
+    expect(await rowsOf(third)).toStrictEqual([others]);
   });
 });

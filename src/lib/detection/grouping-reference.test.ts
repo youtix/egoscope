@@ -20,6 +20,7 @@ import {
   insertClassificationResult,
   insertDetectedEvent,
   insertEventMark,
+  insertEventSource,
   insertEventType,
   insertLeagueSeason,
   insertPlayer,
@@ -28,7 +29,12 @@ import {
 } from '@/lib/testing';
 import { fixedClock, gameDayStart, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
-import { refreshEvent, setMarks } from './grouping-reference';
+import {
+  markDatingToVerify,
+  refreshEvent,
+  setMarks,
+  setReferenceArticle,
+} from './grouping-reference';
 
 import type { Thresholds } from './grouping-reference';
 import type { Database } from '@/lib/db';
@@ -148,6 +154,17 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     return article.id;
   }
 
+  /** A source of the event that the owner supplied, published at 11:00. */
+  const supplySourceOf11 = async (event: Refreshed, precision: 'exact' | 'approximate') =>
+    insertEventSource(db, {
+      playerEventId: event.id,
+      overrides: {
+        publicationDateOn: '2026-11-17',
+        publicationAt: new Date(AT_11),
+        publicationPrecision: precision,
+      },
+    });
+
   const refresh = async (event: Refreshed, thresholds = NO_THRESHOLD) =>
     db.transaction(async (tx) =>
       refreshEvent(
@@ -159,6 +176,11 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
         },
         thresholds,
       ),
+    );
+  /** Runs the mark step alone on the event, as if dated at `reference`. */
+  const markAt = async (event: Refreshed, reference: EpochMs) =>
+    db.transaction(async (tx) =>
+      markDatingToVerify(tx, { id: event.id, playerId, rowVersion: 1, reference }),
     );
   const stored = async (event: Refreshed) => {
     const [row] = await db.select().from(events).where(eq(events.id, event.id));
@@ -324,6 +346,58 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
     });
   });
 
+  it.each([
+    ['of 14:00', AT_14],
+    ['of the same 11:00', AT_11],
+  ])(
+    '[DET-31] [DET-48] moves nothing on an event dated 11:00 by its owner’s source, at a new article %s',
+    async (_name, at) => {
+      const event = await eventAt(AT_11);
+      await supplySourceOf11(event, 'exact');
+      await attach(event, { at });
+      await refresh(event);
+      expect(await stored(event)).toMatchObject({ referenceAt: new Date(AT_11), rowVersion: 1 });
+      expect(await referenceArticles(event)).toStrictEqual([]);
+      expect(await recalculations()).toStrictEqual([]);
+    },
+  );
+
+  it('[DET-47] [DET-48] moves an event of a coverage threshold to its owner’s earlier source, its rule kept and no article its reference', async () => {
+    const event = await eventAt(AT_14, { rule: 'coverage_threshold' });
+    await attach(event, { at: toEpochMs(AT_14 - HOUR_MS), outletName: 'Outlet A' });
+    await attach(event, { at: AT_14, outletName: 'Outlet B', isReference: true });
+    await supplySourceOf11(event, 'approximate');
+    await refresh(event, TWO_IN_TWO);
+    expect(await stored(event)).toMatchObject({
+      referenceAt: new Date(AT_11),
+      referenceDatePrecision: 'approximate',
+      referenceDateRule: 'coverage_threshold',
+    });
+    expect(await referenceArticles(event)).toStrictEqual([]);
+    expect(await recalculations()).toHaveLength(1);
+  });
+
+  it('[DET-31] [DET-48] moves an event dated by its owner’s source to an article of 10:00, its new reference article', async () => {
+    const event = await eventAt(AT_11);
+    await supplySourceOf11(event, 'exact');
+    const at = toEpochMs(AT_11 - HOUR_MS);
+    const earlier = await attach(event, { at });
+    await refresh(event);
+    expect(await stored(event)).toMatchObject({ referenceAt: new Date(at) });
+    expect(await referenceArticles(event)).toStrictEqual([earlier]);
+    expect(await recalculations()).toHaveLength(1);
+  });
+
+  it('[DET-47] [DET-48] leaves an event without a reference article, another event keeping its own', async () => {
+    const event = await eventAt(AT_14);
+    await attach(event, { at: AT_14, isReference: true });
+    const other = await eventAt(AT_14);
+    const kept = await attach(other, { at: AT_14, isReference: true });
+    await db.transaction(async (tx) => setReferenceArticle(tx, event.id, null));
+    expect(await referenceArticles(event)).toStrictEqual([]);
+    expect(await referenceArticles(other)).toStrictEqual([kept]);
+  });
+
   it('[DET-21] [CL-DET-10] sets marks one after another, a mark lifted before staying lifted', async () => {
     const event = await eventAt(AT_14);
     await insertEventMark(db, {
@@ -431,6 +505,19 @@ describe('the refresh of a detected event', { timeout: DATABASE_TEST_TIMEOUT_MS 
       await attach(event, { at: event.at, hint: '2026-11-16', isReference: true });
       await refresh(event);
       expect(await marksOf(event)).toStrictEqual([]);
+    });
+
+    it('[DET-32] [DET-47] judges the mark from the event alone, at the reference instant it is given', async () => {
+      const monday = await gameFrom('2026-11-16');
+      const start = monday.game.scheduledStartAt;
+      const after = await eventAt(AT_14);
+      await attach(after, { at: AT_14, hint: '2026-11-15', zone: PARIS });
+      const atStart = await eventAt(AT_14);
+      await attach(atStart, { at: AT_14, hint: '2026-11-15', zone: PARIS });
+      await markAt(after, toEpochMs(start + 1));
+      await markAt(atStart, start);
+      expect(await marksOf(after)).toStrictEqual([{ mark: 'dating_to_verify', status: 'set' }]);
+      expect(await marksOf(atStart)).toStrictEqual([]);
     });
 
     it('[DET-32] [CL-DET-06] marks a game of his team that he did not play', async () => {
