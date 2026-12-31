@@ -189,8 +189,8 @@ describe(
       };
     }
 
-    it.each<ErasureCause>(['withdrawal', 'player_deletion', 'manual_deletion'])(
-      '[DSN-27] [JOU-24] deletes a case left with no event, with its criteria, flags, decisions and history (%s)',
+    it.each<ErasureCause>(['withdrawal', 'player_deletion', 'manual_deletion', 'merge'])(
+      '[DSN-27] [JOU-24] [DET-47] deletes a case left with no event, with its criteria, flags, decisions and history (%s)',
       async (cause) => {
         const { row, event } = await profiledCase(0);
         const { row: other } = await profiledCase(1);
@@ -320,8 +320,8 @@ describe(
       },
     );
 
-    it.each<ErasureCause>(['player_deletion', 'manual_deletion'])(
-      '[JOU-24] [CL-SUI-17] [IMP-33] [CL-VUE-03] rebuilds no case at a %s',
+    it.each<ErasureCause>(['player_deletion', 'manual_deletion', 'merge'])(
+      '[JOU-24] [CL-SUI-17] [IMP-33] [CL-VUE-03] [DET-47] rebuilds no case at a %s',
       async (cause) => {
         const { row, event } = await profiledCase(0);
         await detectedIn(row.id, at(20));

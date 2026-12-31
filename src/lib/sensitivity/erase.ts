@@ -15,8 +15,8 @@ import type { CaseId } from '@/lib/stats-engine';
  * a withdrawal, an erasure by requalification or split, a player-data deletion, a
  * restore's re-application of the ledger, the owner's manual deletion of a historical
  * event (IMP-33), the drop of a calendar-derived event whose game no longer qualifies
- * (CL-TAX-19, CL-SEN-25), or the replacement of a historical event at an import (IMP-29,
- * CL-IMP-20).
+ * (CL-TAX-19, CL-SEN-25), the replacement of a historical event at an import (IMP-29,
+ * CL-IMP-20), or the merge of a detected event into another one (DET-47).
  */
 export type ErasureCause =
   | 'withdrawal'
@@ -26,14 +26,15 @@ export type ErasureCause =
   | 'restore_reapplication'
   | 'manual_deletion'
   | 'derivation_drop'
-  | 'replaced_at_import';
+  | 'replaced_at_import'
+  | 'merge';
 
 /**
  * The causes whose erasure rebuilds a case that keeps other events: every one but a
  * player-data deletion, which erases every case of the player (CL-SUI-17), and a manual
- * deletion, a derivation drop or a replacement at import, which leave a case that keeps
- * other events as it was: a case's origin changes only at an erasure with a withdrawal's
- * scope (CL-VUE-03), and none of the three runs a Lot 2 sub-step to create or delete a
+ * deletion, a derivation drop, a replacement at import or a merge, which leave a case that
+ * keeps other events as it was: a case's origin changes only at an erasure with a withdrawal's
+ * scope (CL-VUE-03), and none of the four runs a Lot 2 sub-step to create or delete a
  * tracked case (sensitive-data.md section 2.1). A restore's re-application withdraws an event again, or deletes a player
  * again, whose last event then takes the case.
  */
@@ -79,10 +80,10 @@ async function rebuild(
  * its case `caseId`, null when it had none. It locks the case row first, and does nothing
  * more when the case is already gone; otherwise the case, when no event is left in it, is
  * deleted with its criteria, flags, decisions and history (DSN-27, JOU-24, CL-SEN-25);
- * otherwise, unless `cause` is a player-data deletion, a manual deletion, a derivation drop
- * or a replacement at import, it is rebuilt from its remaining events (CL-SUI-17). No sensitivity row names an
- * event, so none designates it afterwards (CL-TRV-10); the recalculation that follows is
- * the caller's.
+ * otherwise, unless `cause` is a player-data deletion, a manual deletion, a derivation drop,
+ * a replacement at import or a merge, it is rebuilt from its remaining events (CL-SUI-17).
+ * No sensitivity row names an event, so none designates it afterwards (CL-TRV-10); the
+ * recalculation that follows is the caller's.
  */
 export async function eraseEventData(
   tx: Transaction,

@@ -40,8 +40,8 @@ export type {
   TextRefusal,
 } from './create';
 
-// sources.ts: addSources, recordLinkCheck, recordSpotCheck
-export { addSources, recordLinkCheck, recordSpotCheck } from './sources';
+// sources.ts: addSources, moveSources, recordLinkCheck, recordSpotCheck
+export { addSources, moveSources, recordLinkCheck, recordSpotCheck } from './sources';
 export type {
   DateOrInstant,
   LinkStatus,
