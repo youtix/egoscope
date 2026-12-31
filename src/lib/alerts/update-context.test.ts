@@ -205,19 +205,24 @@ describe(
     const addArticle = async (eventId: number) =>
       addSource(db, { playerEventId: eventId, articleId: ARTICLE_ID });
 
+    /** The sheet's alert message, sent: the sheet is already notified. */
+    async function notifySheet() {
+      const sent = { sentAt: new Date(AT), text: 'Egoscope · An alert' } as const;
+      const message = await insertNotificationMessage(db, {
+        overrides: {
+          kind: 'alert',
+          status: 'sent',
+          ...sent,
+          chatId: CHAT_ID,
+          telegramMessageId: TELEGRAM_MESSAGE_ID,
+        },
+      });
+      await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.id } });
+    }
+
     describe('a new source', () => {
       it('[ALE-21] [CA-TEL-10] adds one dated entry to a sheet already notified, and changes nothing else: no fact, no message', async () => {
-        const sent = { sentAt: new Date(AT), text: 'Egoscope · An alert' } as const;
-        const message = await insertNotificationMessage(db, {
-          overrides: {
-            kind: 'alert',
-            status: 'sent',
-            ...sent,
-            chatId: CHAT_ID,
-            telegramMessageId: TELEGRAM_MESSAGE_ID,
-          },
-        });
-        await insertMessageFact(db, { message, overrides: { alertSheetId: sheet.id } });
+        await notifySheet();
         // An input of the caveats that changed: a new source recomputes none of them.
         await raiseStakes(playerEventId);
         const before = await otherRows();
@@ -233,19 +238,6 @@ describe(
           }),
         ]);
         expect(await otherRows()).toStrictEqual(before);
-      });
-
-      it.each([
-        { status: 'closed', cancellationReason: null },
-        { status: 'canceled', cancellationReason: 'all_events_dismissed' },
-      ] as const)('[ALE-21] records the source on a $status sheet', async (state) => {
-        await db.update(alertSheets).set(state).where(eq(alertSheets.id, sheet.id));
-
-        await addArticle(playerEventId);
-
-        expect(await journal()).toStrictEqual([
-          entry('source_added', { eventId: playerEventId, detail: { articleId: ARTICLE_ID } }),
-        ]);
       });
     });
 
@@ -279,12 +271,13 @@ describe(
           entry('context_corrected', { at: AT + HOUR_MS + HOUR_MS, eventId: playerEventId }),
           entry('caveats_changed', { at: AT + HOUR_MS + HOUR_MS }),
         ]);
+        // The caveats and the corrected event apart, no row changed.
         const after = await otherRows();
-        expect([after.snapshots, after.sheetEvents, after.outbox]).toStrictEqual([
-          before.snapshots,
-          before.sheetEvents,
-          [],
-        ]);
+        expect({ ...after, caveats: [], events: [] }).toStrictEqual({
+          ...before,
+          caveats: [],
+          events: [],
+        });
       });
 
       it('[ALE-25] records a correction that leaves the caveats as they were alone', async () => {
@@ -368,6 +361,38 @@ describe(
     });
 
     describe('both of them', () => {
+      it.each([
+        { status: 'open', cancellationReason: null },
+        { status: 'closed', cancellationReason: null },
+        { status: 'canceled', cancellationReason: 'all_events_dismissed' },
+      ] as const)(
+        '[ALE-21] [ALE-25] [CA-TEL-10] record on a $status sheet already notified, for the second of its two events, the source and the correction, with no fact and no message',
+        async (state) => {
+          await notifySheet();
+          const second = await insertDetectedEvent(db, { playerId });
+          await insertSheetEvent(db, { sectionId, playerEventId: second.id });
+          await db
+            .update(alertSheets)
+            .set({ ...state, isLate: true })
+            .where(eq(alertSheets.id, sheet.id));
+          await raiseStakes(second.id);
+          const before = await otherRows();
+
+          await addArticle(second.id);
+          await onContextCorrected(db, second.id);
+
+          expect(await journal()).toStrictEqual([
+            entry('source_added', { eventId: second.id, detail: { articleId: ARTICLE_ID } }),
+            entry('context_corrected', { eventId: second.id }),
+            entry('caveats_changed'),
+          ]);
+          const after = await otherRows();
+          expect({ ...after, caveats: [] }).toStrictEqual({ ...before, caveats: [] });
+          // The late mark of the sheet's row reaches the recomputation.
+          expect(after.caveats.map((row) => row.kind)).toContain('late_sheet');
+        },
+      );
+
       it('[ALE-21] [ALE-25] record nothing for an event that is on no sheet, and change no row', async () => {
         const event = await insertDetectedEvent(db, { playerId });
         await raiseStakes(event.id);
