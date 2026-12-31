@@ -16,8 +16,10 @@
  *
  * A new project or server joins a group here; e2e-groups.test.ts fails until it does. When the
  * slowest runner of a group passes 10 minutes on `main`, half of the limit of its job, `runners`
- * goes up here and in the matrix, never the limit. The group that holds the account journeys
- * keeps one runner: they run in order on one account, and a shard could cut between two of them.
+ * goes up here and in the matrix, never the limit. A group that holds
+ * a project of one worker, such as the account journeys and those of the Lot 2 installation, keeps
+ * one runner: its journeys run in order, and a shard could cut between two of them. No group
+ * takes the name of another followed by a hyphen, which would read as a runner of that other.
  * This file imports nothing, so that both playwright.config.ts and its test can load it.
  */
 
@@ -55,6 +57,19 @@ export const E2E_GROUPS: readonly E2eGroup[] = [
     projects: ['desktop-sweeps', 'phone-sweeps', 'phone-lot1-journey'],
     // The two second starts run the build that the Lot 1 server makes.
     servers: ['lot 1', 'sweeps', 'lot 1 journey'],
+  },
+  // The second start of each of the last two runs the build that the Lot 2 server makes.
+  {
+    name: 'lot2-installation',
+    runners: 1,
+    projects: ['phone-lot2-installation'],
+    servers: ['lot 2', 'lot 2 installation'],
+  },
+  {
+    name: 'lot2-sweeps',
+    runners: 1,
+    projects: ['desktop-lot2-sweeps', 'phone-lot2-sweeps'],
+    servers: ['lot 2', 'lot 2 sweeps'],
   },
 ];
 

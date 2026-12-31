@@ -1,9 +1,11 @@
 /**
- * The hermetic servers of the end-to-end tests, one per lot, and four more starts of
- * the Lot 1 build, each with a database of its own: the one of the journeys that
- * change the account, the one of the journeys of a first start, the one of the sweeps
- * of the interface, and the one of the Lot 1 journey, the only one whose scheduler's
- * tick has a secret. Each is the production build, started on a port that the system
+ * The hermetic servers of the end-to-end tests, one per lot, and more starts of each
+ * build, each with a database of its own. Four are of the Lot 1 build: the one of the
+ * journeys that change the account, the one of the journeys of a first start, the one of
+ * the sweeps of the interface, and the one of the Lot 1 journey. Two are of the Lot 2
+ * build: the one of the journeys that change or depend on the whole installation, and the
+ * one of the sweeps. Only the servers of the Lot 1 journey and of the Lot 2 installation
+ * hold a secret of the scheduler's tick. Each is the production build, started on a port that the system
  * picks, with every outside service a fake and no real credential.
  * playwright.config.ts declares them.
  */
@@ -34,15 +36,27 @@ const KEY_BYTES = 32;
 const dummyKey = (byte: number): string => Buffer.alloc(KEY_BYTES, byte).toString('base64url');
 const FINGERPRINT_KEY_BYTE = 1;
 const CRON_SECRET_BYTE = 2;
+const TELEGRAM_WEBHOOK_SECRET_BYTE = 3;
 
 // The key of the withdrawal ledger, which every deployment holds.
 const DUMMY_FINGERPRINT_KEY = dummyKey(FINGERPRINT_KEY_BYTE);
 
 /**
- * The secret of the scheduler's tick on the server of the Lot 1 journey, a dummy that no
- * deployment holds: the specs of e2e/lot1-journey/ post their ticks with it (TRV-65).
+ * The secret of the scheduler's tick on the servers of the Lot 1 journey and of the Lot 2
+ * installation, a dummy that no deployment holds: e2e/fixtures/ticks.ts posts the ticks of
+ * their journeys with it (TRV-65).
  */
 export const TEST_CRON_SECRET = dummyKey(CRON_SECRET_BYTE);
+
+/**
+ * The secret of Telegram's webhook on the server of the Lot 2 installation, a dummy that no
+ * deployment holds: the app registers its webhook with it, on the fake bot.
+ */
+export const TEST_TELEGRAM_WEBHOOK_SECRET = dummyKey(TELEGRAM_WEBHOOK_SECRET_BYTE);
+
+// The address of the app on the server of the Lot 2 installation, which its messages, its links
+// and its webhook need: under a reserved name, which no network resolves.
+const DUMMY_APP_BASE_URL = 'https://egoscope.example.invalid';
 
 // Every variable of the schema of src/lib/env/server-env.ts, in its order, which an e2e
 // helper cannot import: the schema is server-only. playwright.config.test.ts fails when
@@ -74,12 +88,14 @@ const SCHEMA_VARIABLES = [
 
 /** The variable that holds the port of the server of `lot`, once it listens. */
 const portVariable = (lot: Lot): string => `EGOSCOPE_E2E_LOT${String(lot)}_PORT`;
-// The variables that hold the ports of the second starts of the Lot 1 build: Playwright's
+// The variables that hold the ports of the second starts of both builds: Playwright's
 // captures, which the app never reads.
 const ACCOUNT_PORT = 'EGOSCOPE_E2E_ACCOUNT_PORT';
 const FIRST_START_PORT = 'EGOSCOPE_E2E_FIRST_START_PORT';
 const SWEEPS_PORT = 'EGOSCOPE_E2E_SWEEPS_PORT';
 const LOT_1_JOURNEY_PORT = 'EGOSCOPE_E2E_LOT1_JOURNEY_PORT';
+const LOT_2_INSTALLATION_PORT = 'EGOSCOPE_E2E_LOT2_INSTALLATION_PORT';
+const LOT_2_SWEEPS_PORT = 'EGOSCOPE_E2E_LOT2_SWEEPS_PORT';
 
 /**
  * The environment of the hermetic server of `lot`, whatever the shell exports
@@ -135,22 +151,21 @@ export function hermeticServer(lot: Lot): WebServer {
   };
 }
 
-// The address of a second start of the Lot 1 build, whose port is in `variable`.
+// The address of a second start of a build, whose port is in `variable`.
 const secondStartUrl = (variable: string): string =>
   `http://127.0.0.1:${process.env[variable] ?? '0'}`;
 
-// A second `next start` of the Lot 1 build, which Playwright starts once the Lot 1 server
-// listens: no build, a port of its own read into `variable`, and, since no database URL
+// A second `next start` of the build of `lot`, which Playwright starts once the server that
+// makes this build listens: no build, a port of its own read into `variable`, and, since no database URL
 // is set, a database of its own, PGlite in memory, fresh at each start. `held` is what the
-// server holds beside the environment of every hermetic server of Lot 1.
+// server holds beside the environment of every hermetic server of its lot.
 const secondStart = (
-  name: string,
-  variable: string,
+  { lot, name, variable }: Readonly<{ lot: Lot; name: string; variable: string }>,
   held: Readonly<Record<string, string>> = {},
 ): WebServer => ({
   name,
   command: 'next start --hostname 127.0.0.1 --port 0',
-  env: { ...hermeticEnvironment(1), ...held },
+  env: { ...hermeticEnvironment(lot), ...held },
   wait: { stdout: listening(variable) },
   stdout: 'pipe',
   timeout: START_MS,
@@ -169,7 +184,7 @@ export function accountServerUrl(): string {
  * other specs nor lock them out.
  */
 export function accountServer(): WebServer {
-  return secondStart('account journeys', ACCOUNT_PORT);
+  return secondStart({ lot: 1, name: 'account journeys', variable: ACCOUNT_PORT });
 }
 
 /** The address of the server of the first-start journeys, known once it listens. */
@@ -185,7 +200,7 @@ export function firstStartServerUrl(): string {
  * journeys seed on the shared servers.
  */
 export function firstStartServer(): WebServer {
-  return secondStart('first start', FIRST_START_PORT);
+  return secondStart({ lot: 1, name: 'first start', variable: FIRST_START_PORT });
 }
 
 /** The address of the server of the sweeps, known once it listens. */
@@ -200,7 +215,7 @@ export function sweepsServerUrl(): string {
  * installation that they choose.
  */
 export function sweepsServer(): WebServer {
-  return secondStart('sweeps', SWEEPS_PORT);
+  return secondStart({ lot: 1, name: 'sweeps', variable: SWEEPS_PORT });
 }
 
 /** The address of the server of the Lot 1 journey, known once it listens. */
@@ -211,9 +226,51 @@ export function lot1JourneyServerUrl(): string {
 /**
  * The web server of the Lot 1 journey (e2e/lot1-journey/): another `next start` of the
  * Lot 1 build, which Playwright starts once the Lot 1 server listens, with a database of
- * its own, empty at its start. It alone holds a secret of the scheduler's tick, a dummy,
+ * its own, empty at its start. It holds a secret of the scheduler's tick, a dummy,
  * so that the journey makes the scheduled work run (TRV-65).
  */
 export function lot1JourneyServer(): WebServer {
-  return secondStart('lot 1 journey', LOT_1_JOURNEY_PORT, { CRON_SECRET: TEST_CRON_SECRET });
+  return secondStart(
+    { lot: 1, name: 'lot 1 journey', variable: LOT_1_JOURNEY_PORT },
+    { CRON_SECRET: TEST_CRON_SECRET },
+  );
+}
+
+/** The address of the server of the Lot 2 installation journeys, known once it listens. */
+export function lot2InstallationServerUrl(): string {
+  return secondStartUrl(LOT_2_INSTALLATION_PORT);
+}
+
+/**
+ * The web server of the Lot 2 journeys that change or depend on the state of the whole
+ * installation (e2e/lot2-installation/): another `next start` of the Lot 2 build, which
+ * Playwright starts once the Lot 2 server listens, with a database of its own, empty at its
+ * start. It alone of the Lot 2 servers holds a secret of the scheduler's tick, and it alone of
+ * all holds one of Telegram's webhook and an address of the app: dummies, with no bot token,
+ * since the bot is a fake (TRV-64, TRV-65).
+ */
+export function lot2InstallationServer(): WebServer {
+  return secondStart(
+    { lot: 2, name: 'lot 2 installation', variable: LOT_2_INSTALLATION_PORT },
+    {
+      APP_BASE_URL: DUMMY_APP_BASE_URL,
+      CRON_SECRET: TEST_CRON_SECRET,
+      TELEGRAM_WEBHOOK_SECRET: TEST_TELEGRAM_WEBHOOK_SECRET,
+    },
+  );
+}
+
+/** The address of the server of the Lot 2 sweeps, known once it listens. */
+export function lot2SweepsServerUrl(): string {
+  return secondStartUrl(LOT_2_SWEEPS_PORT);
+}
+
+/**
+ * The web server of the sweeps of Lot 2 (e2e/lot2-sweeps/): another `next start` of the Lot 2
+ * build, which Playwright starts once the Lot 2 server listens, with a database of its own, so
+ * that the sweeps open every screen of Lot 2 on a state of the whole installation that they
+ * choose. It holds no secret, so it refuses every tick and nothing scheduled changes that state.
+ */
+export function lot2SweepsServer(): WebServer {
+  return secondStart({ lot: 2, name: 'lot 2 sweeps', variable: LOT_2_SWEEPS_PORT });
 }

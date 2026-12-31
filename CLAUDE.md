@@ -217,7 +217,8 @@ gives no difference.
   failed tests land in `reports/e2e/`. In CI, runners share the journeys by the groups of
   `scripts/e2e-groups.ts`, each a set of whole projects with the servers they need, on as many
   runners as its `runners` says: Playwright cuts such a group by whole spec files. A new project or
-  server joins a group there. The group that holds the account journeys is never sharded.
+  server joins a group there. A group that holds a project of one worker, such as the account
+  journeys, is never sharded.
 - One journey per screen task, in `e2e/<screen>.spec.ts` (`e2e/lot2/` for Lot 2), its titles
   citing the requirement IDs it verifies, as in unit tests.
 - Take `test` and `expect` from `e2e/fixtures/test.ts`, which bring the accessibility watch of
@@ -245,10 +246,10 @@ gives no difference.
   asks `/api/test/session` for a session of the owner, on an account whose password the control
   has chosen. A spec that must start without a session turns off the `signedIn` option of
   `e2e/fixtures/test.ts`, true by default: it says `test.use({ signedIn: false })`.
-  The journeys that change the account, such as a lockout, the choice of the password or the
-  sessions that end, and those that change or depend on a state of the whole installation that
+  The journeys of Lot 1 that change the account, such as a lockout, the choice of the password or
+  the sessions that end, and those that change or depend on a state of the whole installation that
   no instance isolates, such as a setting of the installation or its single draft, live in
-  `e2e/account/` and run in the `account` project, against a second start of the same build
+  `e2e/account/` (those of Lot 2 live in `e2e/lot2-installation/`, below) and run in the `account` project, against a second start of the same build
   with an account of its own, so that they never end the sessions of the other specs nor lock
   them out. They run one file at a time, in the order of their names: each journey is a spec
   file of its own, `e2e/account/journey-NNN-<name>.spec.ts`, whose tests stand at its top level,
@@ -284,6 +285,23 @@ gives no difference.
   `e2e/first-start/`, on both devices, which only reads (`scenarios: []`, no instance, nothing
   changed through the app), as `playwright.config.test.ts` guards; `e2e/sweeps/`, on both;
   `e2e/lot1-journey/`, on the phone.
+- Two folders each have a start of the Lot 2 build, with its own database: `e2e/lot2-sweeps/`, on
+  both devices, which changes nothing through the app, and `e2e/lot2-installation/`, on the phone,
+  for the journeys that change or depend on the whole installation. The server of the latter alone
+  holds dummy secrets of the tick and of Telegram's webhook, and an app address. Its journeys run
+  one file at a time in the order of their names, `journey-NNN-<name>.spec.ts`, with numbers that
+  are multiples of ten; `scripts/lot2-journeys.test.ts` enforces the names and the bans below.
+  The number follows the instant: the server's clock only moves forward, so a journey stands after
+  every journey that ends at an earlier instant and before those that start later, and it starts
+  with `startClocks` of `e2e/fixtures/ticks.ts`, which refuses to go back. The clock is never
+  released. The journey of CA-TRV-27 is the last, number 900, with its clock on 19 November 2026:
+  every tick and every collection of the others comes before 2026-11-16T17:00:00Z, when the last
+  collection of its scenario starts. No file of the folder names `/api/test/clock`: the clock moves
+  through `e2e/fixtures/ticks.ts`, and ticks go through its `tickUntil`. No `test.use`, no
+  extension of `test`, no mode and no lock: a permission is granted on the context, and a device
+  without a session is a context of its own. A journey depends on no other: it asserts what it
+  seeded and the settings that it chose, puts back every setting, link, webhook, source and
+  scripted answer that it changed, and says in its opening comment what it leaves.
 - A route handler or a proxy rewrite that redirects answers with a relative `Location`, because
   under `next start --hostname 127.0.0.1` Next.js builds `request.url` in a route handler with
   the host `localhost` and treats a proxy rewrite as a request of its own, so an absolute

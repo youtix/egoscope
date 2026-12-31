@@ -44,6 +44,8 @@ jobs:
           - whole-app-4
           - whole-app-5
           - whole-app-6
+          - lot2-installation
+          - lot2-sweeps
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

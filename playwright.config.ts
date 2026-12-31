@@ -8,12 +8,17 @@ import {
   hermeticServer,
   lot1JourneyServer,
   lot1JourneyServerUrl,
+  lot2InstallationServer,
+  lot2InstallationServerUrl,
+  lot2SweepsServer,
+  lot2SweepsServerUrl,
   serverUrl,
   sweepsServer,
   sweepsServerUrl,
 } from './e2e/fixtures/hermetic-server';
 import { ACCOUNT_JOURNEYS_MATCH } from './scripts/account-journeys';
 import { entriesOfGroup, shardOf } from './scripts/e2e-groups';
+import { LOT_2_INSTALLATION_MATCH } from './scripts/lot2-journeys';
 
 import type { SessionOptions } from './e2e/fixtures/test';
 
@@ -39,6 +44,10 @@ const FIRST_START_SPECS = 'first-start/**';
 // the Lot 1 journey, from an empty installation, run on a server of their own each.
 const SWEEPS_SPECS = 'sweeps/**';
 const LOT_1_JOURNEY_SPECS = 'lot1-journey/**';
+// The Lot 2 journeys of the whole installation, and the sweeps of Lot 2, run on a server of
+// their own each.
+const LOT_2_INSTALLATION_SPECS = 'lot2-installation/**';
+const LOT_2_SWEEPS_SPECS = 'lot2-sweeps/**';
 // What the Lot 1 server does not run: the specs of every other server.
 const OWN_SERVER_SPECS = [
   LOT_2_SPECS,
@@ -46,6 +55,8 @@ const OWN_SERVER_SPECS = [
   FIRST_START_SPECS,
   SWEEPS_SPECS,
   LOT_1_JOURNEY_SPECS,
+  LOT_2_INSTALLATION_SPECS,
+  LOT_2_SWEEPS_SPECS,
 ];
 
 // The two themes that the app follows (IHM-63), one per device: every page that a
@@ -94,6 +105,9 @@ export default defineConfig<SessionOptions>({
     // A second hermetic server, with EGOSCOPE_LOT=2, on a port of its own, from a build
     // in a folder of its own, which it makes once the servers of the Lot 1 build listen.
     hermeticServer(2),
+    // The last two start once the Lot 2 server listens, on the build that it made.
+    lot2InstallationServer(),
+    lot2SweepsServer(),
   ]),
   projects: entriesOfGroup(group, 'projects', [
     {
@@ -157,6 +171,25 @@ export default defineConfig<SessionOptions>({
       name: 'phone-lot1-journey',
       testMatch: `${LOT_1_JOURNEY_SPECS}/*.spec.ts`,
       use: { ...PHONE, baseURL: lot1JourneyServerUrl() },
+    },
+    // The Lot 2 journeys of the whole installation, on the phone alone, one file at a time in
+    // the order of their names, which scripts/lot2-journeys.test.ts pins; then the sweeps of
+    // Lot 2, on the desktop and on the phone.
+    {
+      name: 'phone-lot2-installation',
+      testMatch: LOT_2_INSTALLATION_MATCH,
+      workers: 1,
+      use: { ...PHONE, baseURL: lot2InstallationServerUrl() },
+    },
+    {
+      name: 'desktop-lot2-sweeps',
+      testMatch: `${LOT_2_SWEEPS_SPECS}/*.spec.ts`,
+      use: { ...DESKTOP, baseURL: lot2SweepsServerUrl() },
+    },
+    {
+      name: 'phone-lot2-sweeps',
+      testMatch: `${LOT_2_SWEEPS_SPECS}/*.spec.ts`,
+      use: { ...PHONE, baseURL: lot2SweepsServerUrl() },
     },
   ]),
 });

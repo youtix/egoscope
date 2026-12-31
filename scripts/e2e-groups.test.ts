@@ -28,9 +28,18 @@ const PORTS = {
   EGOSCOPE_E2E_LOT2_PORT: '43126',
   EGOSCOPE_E2E_SWEEPS_PORT: '43127',
   EGOSCOPE_E2E_LOT1_JOURNEY_PORT: '43128',
+  EGOSCOPE_E2E_LOT2_INSTALLATION_PORT: '43129',
+  EGOSCOPE_E2E_LOT2_SWEEPS_PORT: '43130',
 };
 const PORT_OF = new Map(Object.entries(PORTS));
-const GROUP_NAMES = ['desktop', 'phone', 'other-servers', 'whole-app'];
+const GROUP_NAMES = [
+  'desktop',
+  'phone',
+  'other-servers',
+  'whole-app',
+  'lot2-installation',
+  'lot2-sweeps',
+];
 const RUNNER_NAMES = [
   'desktop-1',
   'desktop-2',
@@ -43,11 +52,14 @@ const RUNNER_NAMES = [
   'whole-app-4',
   'whole-app-5',
   'whole-app-6',
+  'lot2-installation',
+  'lot2-sweeps',
 ];
 // Every value that EGOSCOPE_E2E_GROUP takes, as the refusal of any other lists them.
 const VALUES =
   'desktop, desktop-1, desktop-2, phone, phone-1, phone-2, other-servers, whole-app, ' +
-  'whole-app-1, whole-app-2, whole-app-3, whole-app-4, whole-app-5, whole-app-6';
+  'whole-app-1, whole-app-2, whole-app-3, whole-app-4, whole-app-5, whole-app-6, ' +
+  'lot2-installation, lot2-sweeps';
 // The start of Playwright, which compiles and loads every spec file, on a busy machine.
 const LIST_TIMEOUT_MS = 120_000;
 // The list of the tests takes about a third of a megabyte: room for a suite many times larger.
@@ -122,6 +134,8 @@ describe('the groups of the end-to-end tests', () => {
     { group: 'phone', names: ['lot 1'] },
     { group: 'other-servers', names: ['lot 1', 'account journeys', 'first start', 'lot 2'] },
     { group: 'whole-app', names: ['lot 1', 'sweeps', 'lot 1 journey'] },
+    { group: 'lot2-installation', names: ['lot 2', 'lot 2 installation'] },
+    { group: 'lot2-sweeps', names: ['lot 2', 'lot 2 sweeps'] },
   ])(
     'starts for $group the servers $names alone, as the full configuration declares them',
     async ({ group, names }) => {
@@ -150,7 +164,7 @@ describe('the groups of the end-to-end tests', () => {
   });
 
   it.each([{ group: undefined }, { group: '' }])(
-    'runs the ten projects against the six servers when the group is $group',
+    'runs the thirteen projects against the eight servers when the group is $group',
     async ({ group }) => {
       const config = await loadConfig(group);
 
@@ -165,6 +179,9 @@ describe('the groups of the end-to-end tests', () => {
         'desktop-sweeps',
         'phone-sweeps',
         'phone-lot1-journey',
+        'phone-lot2-installation',
+        'desktop-lot2-sweeps',
+        'phone-lot2-sweeps',
       ]);
       expect(serversOf(config).map(({ name }) => name)).toStrictEqual([
         'lot 1',
@@ -173,6 +190,8 @@ describe('the groups of the end-to-end tests', () => {
         'sweeps',
         'lot 1 journey',
         'lot 2',
+        'lot 2 installation',
+        'lot 2 sweeps',
       ]);
       expect(config.shard).toBeNull();
     },
