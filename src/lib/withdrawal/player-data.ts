@@ -1,76 +1,32 @@
 // The deletion of a withdrawn player's data (JOU-24, CL-JOU-06, sensitive-data.md section
-// 2.2): the two reaction lists of the module map (section 1.10), the Telegram step that
-// runs before the erasure, outside its transaction, and the erasure in one transaction,
-// started again at the Telegram step when an eraser finds a sent message that the step
-// did not read (CL-TEL-09). The deletion has an internal form that takes the lists, which
-// the tests drive; the steps of the erasure itself are in `erase-player.ts`.
+// 2.2): the Telegram step that runs before the erasure, outside its transaction, and the
+// erasure in one transaction, started again at the Telegram step when an eraser finds a
+// sent message that the step did not read (CL-TEL-09). The deletion has an internal form
+// that takes the lists, which the tests drive; the two reaction lists it runs are in
+// `player-lists.ts` and the steps of the erasure itself in `erase-player.ts`.
 import 'server-only';
 
 import { is, TransactionRollbackError } from 'drizzle-orm';
 
-import { isLotActive } from '@/lib/navigation';
 import { get } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 
 import { erasePlayerWith, judgeDeletion } from './erase-player';
+import { listsInForce, LOT2_LISTS } from './player-lists';
 import { addDeleted, eraseEventWithScope, NOTHING_DELETED } from './withdraw';
 
 import type {
   EventErasure,
-  PlayerEraser,
   PlayerErasureRefusal,
   PlayerErasureRun,
   PlayerErasureVariant,
 } from './erase-player';
-import type { DeletionOutcome, SentMessage, TelegramDeletionStep } from './event-lists';
+import type { DeletionOutcome } from './event-lists';
+import type { PlayerDeletionLists, PlayerTelegramDeletion } from './player-lists';
 import type { SentMessagesDeleted } from './withdraw';
 import type { Database, Transaction } from '@/lib/db';
 import type { DeleteRowsRefusal } from '@/lib/players';
 import type { Err, Result } from '@/lib/result';
-
-/**
- * The first step of an entry of the player's Telegram deletions list, which the deletion
- * commits in a transaction `tx` of its own: abandons the unsent messages about player
- * `playerId` and their events, and reads the sent ones (sensitive-data.md section 2.2;
- * CL-TEL-09).
- */
-export type CommittedPlayerTelegramStep = (
-  tx: Transaction,
-  playerId: string,
-) => Promise<readonly SentMessage[]>;
-
-/** An entry of the player's Telegram deletions list (module map section 1.10): its two steps. */
-export type PlayerTelegramDeletion = Readonly<{
-  discardPending: CommittedPlayerTelegramStep;
-  deleteSent: TelegramDeletionStep;
-}>;
-
-/** The two reaction lists that the deletion of a player's data runs (module map section 1.10). */
-type PlayerDeletionLists = Readonly<{
-  playerErasers: readonly PlayerEraser[];
-  telegramDeletions: readonly PlayerTelegramDeletion[];
-}>;
-
-// The two lists (module map section 1.10): the player erasers, run in the erasure's
-// transaction once the player's events are erased, in this order, and the Telegram
-// deletions, run before that transaction. Each Lot 2 area's task fills its slot with one
-// import and one entry, with the test that proves it.
-const LOT2_LISTS: PlayerDeletionLists = {
-  playerErasers: [
-    // notifications
-    // alerts
-    // tracking
-    // detection
-  ],
-  telegramDeletions: [
-    // notifications
-  ],
-};
-
-/** The entries of `lists` while Lot 2 is active, and none before (module map section 1.10). */
-export function listsInForce(lists: PlayerDeletionLists): PlayerDeletionLists {
-  return isLotActive(2) ? lists : { playerErasers: [], telegramDeletions: [] };
-}
 
 /**
  * Erases the player `playerId` and everything that names them, in the caller's transaction
