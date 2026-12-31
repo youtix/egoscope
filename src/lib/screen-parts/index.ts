@@ -85,3 +85,6 @@ export { verdictHistoryProps } from './sensitivity/verdict-history-props';
 // --- sensitivity: the tally of a profile or a trend, and why a type has no trend ---
 export { noTrendState } from './sensitivity/no-trend-state';
 export { ProfileTally } from './sensitivity/profile-tally';
+
+// --- withdrawal: what became of the Telegram messages after an erasure (TEL-38) ---
+export { TelegramOutcome } from './withdrawal/telegram-messages';

@@ -7,6 +7,7 @@ import { requireSession } from '@/lib/auth';
 import { getDb } from '@/lib/db';
 import { logger } from '@/lib/log';
 import { paths } from '@/lib/navigation';
+import { getParam } from '@/lib/params';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
 import { deletePlayerData } from '@/lib/withdrawal';
@@ -53,19 +54,22 @@ function refused(refusal: DeleteRowsRefusal): PlayerDeletionState {
  * Deletes the data of the player of `target` through `withdrawal.deletePlayerData`, which judges
  * them and commits its own steps, so no transaction wraps it (JOU-24). Once it has answered ok,
  * starts the recalculation that the deletion recorded (CL-SEN-16) and drops every page that the
- * router keeps, so that none shows the player again. A refusal starts nothing.
+ * router keeps, so that none shows the player again. A refusal starts nothing. The owner's time
+ * zone is read first: read after the erasure, a failure would lose the only copy of the Telegram
+ * outcome (CL-TEL-09).
  */
 async function deleted(
   db: Database,
   { playerId, expectedVersion }: DeletionTarget,
 ): Promise<PlayerDeletionState> {
+  const zone = await getParam(db, 'display.timeZone');
   const deletion = await deletePlayerData(db, playerId, expectedVersion);
   if (!deletion.ok) {
     return refused(deletion.error);
   }
   await requestRun(db, registry(), 'recalculation');
   refresh();
-  return { status: 'deleted', outcome: deletion.value };
+  return { status: 'deleted', outcome: deletion.value, zone };
 }
 
 /**

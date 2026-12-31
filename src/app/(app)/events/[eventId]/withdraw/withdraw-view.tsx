@@ -1,8 +1,19 @@
 'use client';
 
-import { createContext, use, useActionState, useEffect, useMemo, useRef } from 'react';
+import {
+  createContext,
+  use,
+  useActionState,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
+import { TelegramOutcome } from '@/lib/screen-parts';
 import {
   Card,
   ConfirmDialog,
@@ -39,8 +50,10 @@ export type WithdrawViewProps = Readonly<{
  * until the event is withdrawn, then the result in its place, which names nothing and leads
  * to the player's page. The state lives here, above the block, so that the result outlives
  * a refresh of the route, on which the block of an event that is gone would show the generic
- * page; it is in memory only, never stored (CL-TEL-09). A withdrawal confirmed twice keeps
- * its first result. The result takes the focus, since the button that held it left with the
+ * page; it is in memory only, never stored (CL-TEL-09). What became of the Telegram messages
+ * is gone when the owner leaves the screen, which Next.js keeps hidden for Back: only the
+ * notice and the link are there on the way back. A withdrawal confirmed twice keeps its first
+ * result. The result takes the focus, since the button that held it left with the
  * block: the keyboard goes on from there rather than from the top of the page (CL-IHM-08).
  */
 export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode {
@@ -56,6 +69,19 @@ export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode
       resultRef.current?.focus();
     }
   }, [isWithdrawn]);
+  const [isOutcomeGone, setIsOutcomeGone] = useState(false);
+  const leave = useEffectEvent(() => {
+    if (isWithdrawn) {
+      setIsOutcomeGone(true);
+    }
+  });
+  // React runs this cleanup when Next.js hides the screen that the owner leaves.
+  useLayoutEffect(
+    () => () => {
+      leave();
+    },
+    [],
+  );
   return (
     <AttemptsContext value={attempts}>
       <div ref={resultRef} tabIndex={-1}>
@@ -66,7 +92,7 @@ export function WithdrawView({ action, children }: WithdrawViewProps): ReactNode
       </div>
       {isWithdrawn ? (
         <div className="flex flex-col items-start gap-6">
-          {/* --- Slot: the Telegram outcome (Lot 2), `state.outcome`, which SX-withdrawal-lot2 adds --- */}
+          {!isOutcomeGone && <TelegramOutcome outcome={state.outcome} zone={state.zone} />}
           <LinkButton href={state.playerPath} label={sentence('sensitiveData.openPlayerPage')} />
         </div>
       ) : (
@@ -141,7 +167,7 @@ function Limits({
 }: Readonly<EventWithdrawalProps>): ReactNode {
   return (
     <ul className="flex list-disc flex-col gap-2 pl-5">
-      {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2 adds --- */}
+      {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2-limits adds --- */}
       <li>{sentence('sensitiveData.limitBackups', { horizon: horizon.length })}</li>
       <li>{sentence('sensitiveData.limitExports')}</li>
       <li>{sentence('sensitiveData.limitDevices')}</li>

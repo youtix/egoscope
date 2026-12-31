@@ -13,6 +13,7 @@ import {
 } from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
+import { TelegramOutcome } from '@/lib/screen-parts';
 import {
   Card,
   ChangedElsewhereNotice,
@@ -129,7 +130,9 @@ function VisitedView({
       </div>
       {isOver && (
         <div className="flex flex-col items-start gap-6">
-          {/* --- Slot: the Telegram outcome (Lot 2), `state.outcome` once `deleted`, which SX-withdrawal-lot2 adds --- */}
+          {state.status === 'deleted' && (
+            <TelegramOutcome outcome={state.outcome} zone={state.zone} />
+          )}
           <LinkButton href={addresses.players} label={sentence('sensitiveData.openPlayerList')} />
         </div>
       )}
@@ -262,7 +265,7 @@ export function PlayerDeletion({ name, version, counts, horizon }: PlayerDeletio
       </Card>
       <Card title={sentence('sensitiveData.deletionLimits')}>
         <ul className="flex list-disc flex-col gap-2 pl-5">
-          {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2 adds --- */}
+          {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2-limits adds --- */}
           <li>{sentence('sensitiveData.deletionLimitBackups', { horizon })}</li>
           <li>{sentence('sensitiveData.deletionLimitExports')}</li>
           <li>{sentence('sensitiveData.deletionLimitFinal')}</li>

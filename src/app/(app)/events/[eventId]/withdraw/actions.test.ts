@@ -13,6 +13,7 @@ import {
   insertImport,
   insertPlayer,
   insertRequest,
+  setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { withdrawEvent } from '@/lib/withdrawal';
@@ -22,10 +23,12 @@ import { withdrawEventAction } from './actions';
 import type { Database, getDb } from '@/lib/db';
 import type { Registry } from '@/lib/scheduler';
 
-// The database that `getDb()` gives the action, the server's log, and what `redirect()`
-// throws in these tests: the address it sends the device to.
+// The database that `getDb()` gives the action, what runs before a setting is read, which one
+// test makes fail, the server's log, and what `redirect()` throws in these tests: the address
+// it sends the device to.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<typeof getDb>(),
+  beforeSetting: vi.fn<() => Promise<void>>(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   Redirected: class Redirected extends Error {
     readonly to: string;
@@ -42,6 +45,16 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
 }));
 vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
+vi.mock(import('@/lib/params'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    getParam: async (db, key) => {
+      await harness.beforeSetting();
+      return original.getParam(db, key);
+    },
+  };
+});
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   redirect: (to: string) => {
@@ -122,6 +135,9 @@ async function eventIds(db: Database): Promise<readonly number[]> {
   return left.map(({ id }) => id);
 }
 
+/** Every line that the action logged, of any level. */
+const logged = () => Object.values(harness.logger).flatMap((method) => method.mock.calls);
+
 const taskKeys = (tasks: Registry): readonly string[] => tasks.map(({ key }) => key);
 
 /**
@@ -144,6 +160,7 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(withdrawEventAction(event.id)).resolves.toStrictEqual({
       status: 'withdrawn',
       outcome: { deletedCount: 0, refused: [], unreachable: [] },
+      zone: 'Europe/Paris',
       playerPath: `/players/${player.id}`,
     });
 
@@ -155,9 +172,10 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(steps).toStrictEqual(['recalculation requested with 1 event left', 'refreshed']);
   });
 
-  it('[CL-TEL-09] answers what the withdrawal says of the messages already sent', async () => {
+  it('[CL-TEL-09] answers what the withdrawal says of the messages already sent, with the zone of the settings, and logs nothing', async () => {
     const db = await servedDatabase();
-    const { event } = await twoEvents(db);
+    const { player, event } = await twoEvents(db);
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
     const outcome = {
       deletedCount: 2,
       refused: [{ sentAt: AT, isDigest: true }],
@@ -165,7 +183,25 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     };
     vi.mocked(withdrawEvent).mockResolvedValueOnce({ ok: true, value: outcome });
 
-    await expect(withdrawEventAction(event.id)).resolves.toMatchObject({ outcome });
+    await expect(withdrawEventAction(event.id)).resolves.toStrictEqual({
+      status: 'withdrawn',
+      outcome,
+      zone: 'America/New_York',
+      playerPath: `/players/${player.id}`,
+    });
+    expect(logged()).toStrictEqual([]);
+  });
+
+  it('[CL-TEL-09] reads the zone before the erasure, so that a reading that fails withdraws nothing', async () => {
+    const db = await servedDatabase();
+    const { event, other } = await twoEvents(db);
+    harness.beforeSetting.mockRejectedValueOnce(new Error('The settings cannot be read.'));
+
+    await expect(withdrawEventAction(event.id)).rejects.toThrow('The settings cannot be read.');
+
+    expect(withdrawEvent).toHaveBeenCalledTimes(0);
+    await expect(eventIds(db)).resolves.toStrictEqual([event.id, other.id]);
+    expect(steps).toStrictEqual([]);
   });
 
   it.each([UNKNOWN_EVENT, 0, 1.5, PAST_LAST_EVENT])(
@@ -194,6 +230,7 @@ describe('withdrawEventAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       await expect(withdrawEventAction(event.id)).resolves.toStrictEqual({
         status: 'withdrawn',
         outcome: { deletedCount: 0, refused: [], unreachable: [] },
+        zone: 'Europe/Paris',
         playerPath: `/players/${player.id}`,
       });
 

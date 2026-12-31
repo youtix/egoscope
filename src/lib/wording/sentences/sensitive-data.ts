@@ -99,5 +99,13 @@ export const sensitiveDataSentences = {
   deletionUnavailable:
     "The app cannot delete this player's data right now: try again in a few minutes.",
 
+  // What became of the Telegram messages, in the results of a withdrawal and of a deletion: how
+  // many were deleted, how many stay in the chat, and the line of a digest among those, a line
+  // being the send instant alone otherwise (TEL-38, CL-TEL-09)
+  messagesDeleted: '{k} {k|Telegram message|Telegram messages} deleted.',
+  messagesLeft:
+    '{k} {k|message stays|messages stay} in the chat for you to delete, since Telegram did not delete {k|it|them}.',
+  messageLeftDigest: '{sentAt}, a digest',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

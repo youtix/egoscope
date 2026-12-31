@@ -13,8 +13,10 @@ export const WITHDRAWAL_TARGET = z.int32().positive();
 /** An event was withdrawn: what the screen shows from memory and nothing stores (CL-TEL-09). */
 type Withdrawn = Readonly<{
   status: 'withdrawn';
-  /** What the Telegram step gave, which Lot 2 shows (CL-DSN-13). */
+  /** What became of the Telegram messages (TEL-38, CL-DSN-13). */
   outcome: DeletionOutcome;
+  /** The owner's time zone, in which the result writes when each message left was sent. */
+  zone: string;
   /** The address of the event's player, which the result leads to without naming him. */
   playerPath: Route<`/players/${string}`>;
 }>;
