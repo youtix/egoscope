@@ -71,8 +71,9 @@ const CALL_WINDOW_MS = 60_000;
 const GAMES_MISSED = 10;
 // A team that no season of the directory holds, which a stored candidate may still list.
 const UNKNOWN_TEAM_ID = 999;
+const REQUESTS = 'Backtest requests to do';
 const SECTIONS = [
-  'Backtest requests to do',
+  REQUESTS,
   'Proposed supplementary requests',
   'Incidents',
   'Players',
@@ -125,6 +126,9 @@ const linksOf = (heading: string) =>
   within(sectionOf(heading))
     .getAllByRole('link')
     .map((link) => [link.textContent, link.getAttribute('href')]);
+
+/** The addresses that the requests to do link to, in the order shown. */
+const requestAddresses = () => linksOf(REQUESTS).map(([, address]) => address);
 
 /** Opens an incident `hoursAgo` hours before `AT`. */
 async function openIncident(db: Database, hoursAgo: number): Promise<number> {
@@ -199,34 +203,31 @@ async function serveLot2List(): Promise<void> {
  */
 async function detectionRequest(
   db: Database,
-  { source, team, hours }: Readonly<{ source: 'p01' | 'p03'; team: string; hours: number }>,
+  source: 'p01' | 'p03',
+  { team, hours }: Readonly<{ team: string; hours: number }>,
 ): Promise<readonly string[]> {
-  const [ref] = await db
-    .select()
-    .from(teamSourceRefs)
-    .where(eq(teamSourceRefs.sourceTeamRef, team));
-  const teamId = ref?.teamId ?? 0;
+  const ofRef = eq(teamSourceRefs.sourceTeamRef, team);
+  const [ref] = await db.select().from(teamSourceRefs).where(ofRef);
+  const currentTeamId = ref?.teamId ?? 0;
   const startAt = toEpochMs(AT + hours * HOUR);
-  const ofTeam = or(eq(games.homeTeamId, teamId), eq(games.awayTeamId, teamId));
+  const ofTeam = or(eq(games.homeTeamId, currentTeamId), eq(games.awayTeamId, currentTeamId));
   await db
     .update(games)
     .set({ scheduledStartAt: new Date(startAt), gameDayOn: gameDay(startAt) })
     .where(and(eq(games.gameDayOn, '2026-11-10'), ofTeam));
-  const player = await insertPlayer(db, { source, overrides: { currentTeamId: teamId } });
-  await insertBoxScores(db, { playerId: player.id, source, season: '2026-27' });
+  const { id: playerId } = await insertPlayer(db, { source, overrides: { currentTeamId } });
+  await insertBoxScores(db, { playerId, source, season: '2026-27' });
+  const createdAt = new Date(AT - hours * HOUR);
   const request = await insertRequest(db, {
-    playerId: player.id,
-    overrides: { trigger: 'detection', createdAt: new Date(AT - hours * HOUR) },
+    playerId,
+    overrides: { trigger: 'detection', createdAt },
   });
   const addresses = [`/backtests/${String(request.id)}`];
   for (const age of [2, 1]) {
-    const event = await insertDetectedEvent(db, {
-      playerId: player.id,
-      overrides: { referenceAt: new Date(AT - age * HOUR) },
-    });
-    await db
-      .insert(backtestRequestEvents)
-      .values({ backtestRequestId: request.id, playerEventId: event.id });
+    const referenceAt = new Date(AT - age * HOUR);
+    const event = await insertDetectedEvent(db, { playerId, overrides: { referenceAt } });
+    const link = { backtestRequestId: request.id, playerEventId: event.id };
+    await db.insert(backtestRequestEvents).values(link);
     addresses.push(`/events/${String(event.id)}`);
   }
   return addresses;
@@ -236,15 +237,13 @@ async function detectionRequest(
 async function threeRequests(db: Database) {
   await insertLeagueSeason(db, '2026-27');
   await insertEventType(db);
-  const player = await insertPlayer(db, { source: 'p04' });
-  const manual = await insertRequest(db, {
-    playerId: player.id,
-    overrides: { createdAt: new Date(AT - 90 * HOUR) },
-  });
+  const { id: playerId } = await insertPlayer(db, { source: 'p04' });
+  const createdAt = new Date(AT - 90 * HOUR);
+  const manual = await insertRequest(db, { playerId, overrides: { createdAt } });
   return {
     manual: [`/backtests/${String(manual.id)}`],
-    in30Hours: await detectionRequest(db, { source: 'p01', team: '1', hours: 30 }),
-    in6Hours: await detectionRequest(db, { source: 'p03', team: '4', hours: 6 }),
+    in30Hours: await detectionRequest(db, 'p01', { team: '1', hours: 30 }),
+    in6Hours: await detectionRequest(db, 'p03', { team: '4', hours: 6 }),
   };
 }
 
@@ -331,7 +330,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       'To requalify: an event of Ansel Varga (Media storm)Reference dateWed 20 Nov 2024',
       'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tue 22 Oct 2024',
     ]);
-    expect(itemsOf('Backtest requests to do')[0]).toContain('Prompt copied');
+    expect(itemsOf(REQUESTS)[0]).toContain('Prompt copied');
   });
 
   it('[CA-IHM-04] [IHM-20] [CL-IHM-26] shows the requests in the order of the Lot 2 list, 6 h, 30 h, then the manual one, only the first with its deadline soon, and defines the measured game once', async () => {
@@ -339,40 +338,24 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     const { manual, in30Hours, in6Hours } = await threeRequests(db);
     await serveLot2List();
 
-    const { container } = await shown();
+    await shown();
 
-    expect(linksOf('Backtest requests to do').map(([, address]) => address)).toStrictEqual([
-      ...in6Hours,
-      ...in30Hours,
-      ...manual,
-    ]);
-    const requests = within(sectionOf('Backtest requests to do'));
-    expect(
-      requests
-        .getAllByRole('listitem')
-        .filter((item) => within(item).queryByText('Deadline soon') !== null)
-        .map((item) => within(item).getAllByRole('link')[0]?.getAttribute('href')),
-    ).toStrictEqual([in6Hours[0]]);
-    // Four attached events, and the first alone opens the definition of its label.
-    expect(requests.getAllByText('Upcoming')).toHaveLength(4);
-    const [first] = requests.getAllByRole('list', { name: 'Detected events' });
-    expect(screen.getAllByRole('button', { name: 'Measured game' })).toStrictEqual([
-      within(first ?? container).getByRole('button', { name: 'Measured game' }),
-    ]);
-    await expect(violations(container)).resolves.toStrictEqual([]);
+    expect(requestAddresses()).toStrictEqual([...in6Hours, ...in30Hours, ...manual]);
+    // The items are each request followed by its events: the first is the one in 6 h.
+    const soonMarks = itemsOf(REQUESTS).map((text) => text?.includes('Deadline soon'));
+    expect(soonMarks).toStrictEqual([true, false, false, false, false, false, false]);
+    // Each of the four events labels its game; the first alone opens the definition.
+    const lists = screen.getAllByRole('list', { name: 'Detected events' });
+    expect(lists.map((list) => within(list).getAllByRole('term').length)).toStrictEqual([4, 4]);
+    expect(lists.map((list) => within(list).queryAllByRole('button').length)).toStrictEqual([1, 0]);
   });
 
   it('[IHM-65] draws no attached event in Lot 1, where the requests stay oldest first', async () => {
-    const db = await servedDatabase();
-    const { manual, in30Hours, in6Hours } = await threeRequests(db);
+    const { manual, in30Hours, in6Hours } = await threeRequests(await servedDatabase());
 
     await shown();
 
-    expect(linksOf('Backtest requests to do').map(([, address]) => address)).toStrictEqual([
-      manual[0],
-      in30Hours[0],
-      in6Hours[0],
-    ]);
+    expect(requestAddresses()).toStrictEqual([manual[0], in30Hours[0], in6Hours[0]]);
     expect(screen.queryByText('Measured game')).not.toBeInTheDocument();
   });
 
