@@ -47,7 +47,7 @@ export type JoinableEvent = Readonly<{
 }>;
 
 /** The historical event that reports the same fact, its public date as recorded (DET-58). */
-export type ReportedEvent = Readonly<{
+export type SameFactEvent = Readonly<{
   playerEventId: number;
   description: string;
   referenceDate: DateOrInstant;
@@ -56,7 +56,7 @@ export type ReportedEvent = Readonly<{
 /** What the owner is shown before the choice is saved (DET-28, DET-58, CL-DET-10). */
 export type OwnerClassificationPreview = Readonly<{
   joinable: readonly JoinableEvent[];
-  sameFactAs: ReportedEvent | null;
+  sameFactAs: SameFactEvent | null;
   possibleDuplicate: boolean;
 }>;
 

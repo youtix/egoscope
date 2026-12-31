@@ -70,7 +70,7 @@ export type {
   OwnerClassificationChoice,
   OwnerClassificationPreview,
   OwnerPreviewRefusal,
-  ReportedEvent,
+  SameFactEvent,
 } from './owner-preview';
 // dismissal.ts: dismiss, reinstate
 // corrections.ts: correct
