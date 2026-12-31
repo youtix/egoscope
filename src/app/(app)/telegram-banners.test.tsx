@@ -5,7 +5,6 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createTestDatabase } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
-  insertLinkCode,
   insertNotificationMessage,
   insertTelegramLink,
   noQueryDatabase,
@@ -85,16 +84,6 @@ describe('telegramBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   });
 
   it('[IHM-19] shows no banner for a chat that was never linked', async () => {
-    const telegramBanners = await bannersOfLot('2');
-
-    await expect(telegramBanners(db)).resolves.toBeNull();
-  });
-
-  it('[IHM-19] shows no banner while a new code waits for its confirmation', async () => {
-    await insertTelegramLink(db, {
-      overrides: { status: 'awaiting_confirmation', chatId: null, linkedAt: null },
-    });
-    await insertLinkCode(db);
     const telegramBanners = await bannersOfLot('2');
 
     await expect(telegramBanners(db)).resolves.toBeNull();

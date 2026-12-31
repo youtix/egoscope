@@ -6,7 +6,7 @@ import { isLotActive, paths } from '@/lib/navigation';
 import { failedCount, linkStatus } from '@/lib/notifications';
 import { getParam } from '@/lib/params';
 import { Banner, LinkButton } from '@/lib/ui';
-import { sentence } from '@/lib/wording';
+import { formatCount, sentence } from '@/lib/wording';
 
 import type { Database } from '@/lib/db';
 import type { ReactNode } from 'react';
@@ -38,7 +38,7 @@ export async function telegramBanners(db: Database): Promise<ReactNode> {
     },
     {
       shows: failed > 0,
-      message: sentence('interface.bannerTelegramFailed', { count: failed }),
+      message: sentence('interface.bannerTelegramFailed', { count: formatCount(failed) }),
       linkLabel: openSettings,
     },
     {
