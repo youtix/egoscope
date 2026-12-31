@@ -6,6 +6,7 @@ import { sentence } from '@/lib/wording';
 
 import { RestoreSection } from './backups-restore-section';
 import { BackupsSection } from './backups-section';
+import { ClassificationSection } from './classification-section';
 import { ExportsSection } from './exports-section';
 import { IncidentsSection } from './incidents-section';
 import { startInstallationCheck } from './installation-check-actions';
@@ -44,6 +45,8 @@ export default async function AppStatusPage(): Promise<ReactNode> {
 
       <PendingSection />
 
+      <ClassificationSection />
+
       <RunTaskSection tasks={registry().map(({ key }) => key)} run={runTaskNow} />
 
       <RefetchSection />
@@ -59,8 +62,6 @@ export default async function AppStatusPage(): Promise<ReactNode> {
       <ExportsSection />
 
       <RestoreSection />
-
-      {/* --- Slot: Lot 2 pending work, which SX-status-lot2 adds --- */}
     </div>
   );
 }
