@@ -6,6 +6,7 @@ import 'server-only';
 import { applyCorrection, getEvent } from '@/lib/events';
 import { record } from '@/lib/journal';
 import { getParam } from '@/lib/params';
+import { lockPlayerOfEvent } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 import { now } from '@/lib/time';
@@ -136,12 +137,14 @@ async function followCorrection(
  * fields and never an old value of a historical event, and clears the check of a
  * corrected link (CL-IMP-25). A change is journaled, recalculates the player's profiles of
  * its types, and wakes the link check when its sources changed and the check is on (IMP-17).
+ * It locks the player's row before the event's, and judges the event that it then holds.
  */
 export async function correctHistorical(
   tx: Transaction,
   eventId: number,
   correction: HistoricalCorrection,
 ): Promise<Result<Corrected, HistoricalCorrectionRefusal>> {
+  await lockPlayerOfEvent(tx, eventId);
   const event = await getEvent(tx, eventId);
   if (event === null) {
     return err(NO_LONGER_EXISTS);
