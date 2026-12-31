@@ -24,17 +24,16 @@ function byCodeUnits(left: string, right: string): number {
 /**
  * Locks the rows of the players named `playerIds` `FOR SHARE` until the caller's
  * transaction ends, and answers each locked player's status, read under the lock (JOU-19,
- * BKT-14, BKT-01, CL-JOU-05): each creator of a request to do that the owner starts calls it
- * before it judges a player's status, and the routing of a detected event will, with its
- * first caller. In PostgreSQL's conflict table of row-level locks, `FOR SHARE`
- * conflicts with the `FOR NO KEY UPDATE` that a withdrawal's update of the status takes
- * and with a `FOR UPDATE`, which `FOR KEY SHARE` would not: a withdrawal that comes later
- * waits for the creator's commit, then cancels the request it made; a creator that comes
- * later waits for the withdrawal's commit, then reads the player withdrawn. The lock
- * order of a creation is the player's row, then the reference counter, then the request's
- * insert; the rows of several players are locked in ascending id, so that two creators
- * take them in one order. A malformed identifier, or one that names no player, is absent
- * from the answer; with none left, no statement is sent.
+ * BKT-14, BKT-01, CL-JOU-05): each creator of a request to do that the owner starts, and the
+ * routing of a detected event, calls it before it judges a player's status. In PostgreSQL's
+ * conflict table of row-level locks, `FOR SHARE` conflicts with the `FOR NO KEY UPDATE` that
+ * a withdrawal's update of the status takes and with a `FOR UPDATE`, which `FOR KEY SHARE`
+ * would not: a withdrawal that comes later waits for the creator's commit, then cancels the
+ * request it made; a creator that comes later waits for the withdrawal's commit, then reads
+ * the player withdrawn. The lock order of a creation is the player's row, then the reference
+ * counter, then the request's insert; the rows of several players are locked in ascending id,
+ * so that two creators take them in one order. A malformed identifier, or one that names no
+ * player, is absent from the answer; with none left, no statement is sent.
  */
 export async function lockPlayers(
   tx: Transaction,
