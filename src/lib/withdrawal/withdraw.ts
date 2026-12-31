@@ -1,75 +1,28 @@
-// The withdrawal of an event (DSN-26 to DSN-29, sensitive-data.md section 2.1): the two
-// reaction lists of the module map (section 1.10), the Telegram step that runs before the
-// erasure, outside its transaction, and the erasure in one transaction, started again at
-// the Telegram step when the notifications eraser finds a sent message that the step did
-// not read (CL-TEL-09). Each operation has an internal form that takes the lists, which
-// the tests drive; the public one passes the lists of this build.
+// The withdrawal of an event (DSN-26 to DSN-29, sensitive-data.md section 2.1): the
+// Telegram step that runs before the erasure, outside its transaction, and the erasure in
+// one transaction, started again at the Telegram step when the notifications eraser finds a
+// sent message that the step did not read (CL-TEL-09). The two reaction lists of the module
+// map (section 1.10) that they run are in `event-lists.ts`. Each operation has an internal
+// form that takes the lists, which the tests drive; the public one passes the lists of this
+// build.
 import 'server-only';
 
 import { is, TransactionRollbackError } from 'drizzle-orm';
 
-import { isLotActive } from '@/lib/navigation';
 import { err, ok } from '@/lib/result';
 
 import { eraseWithScope } from './erase-scope';
+import { reactionLists } from './event-lists';
 
-import type { EventEraser, ScopeRefusal, ScopeRun, ScopeVariant } from './erase-scope';
+import type { ScopeRefusal, ScopeRun, ScopeVariant } from './erase-scope';
+import type {
+  DeletionOutcome,
+  SentMessage,
+  TelegramDeletion,
+  WithdrawalLists,
+} from './event-lists';
 import type { Database, NoLongerExists, Transaction } from '@/lib/db';
 import type { Err, Result } from '@/lib/result';
-import type { EpochMs } from '@/lib/time';
-
-/**
- * A sent Telegram message about the event, single message, digest or catch-up, as the
- * committed step reads it (notifications.md section 1.8, CL-TEL-09): its
- * `notification_messages` row, which the notifications eraser compares, the chat and
- * Telegram identifiers that its deletion needs, and what the result screen lists.
- */
-export type SentMessage = Readonly<{
-  messageId: number;
-  chatId: number;
-  telegramMessageId: number;
-  sentAt: EpochMs;
-  isDigest: boolean;
-}>;
-
-/** A message that Telegram refused to delete or could not be reached for (CL-DSN-13, CL-TEL-09). */
-export type MessageLeft = Readonly<{ sentAt: EpochMs; isDigest: boolean }>;
-
-/**
- * What the deletion requests gave, which the result screen shows from memory and nothing
- * stores: how many messages went, and those that stay in the chat (CL-DSN-13, CL-TEL-09).
- */
-export type DeletionOutcome = Readonly<{
-  deletedCount: number;
-  refused: readonly MessageLeft[];
-  unreachable: readonly MessageLeft[];
-}>;
-
-/**
- * The first step of an entry of the Telegram deletions list, which the withdrawal commits
- * in a transaction `tx` of its own: abandons the unsent messages about event `eventId` and
- * reads the sent ones (sensitive-data.md section 2.1, step 2; CL-TEL-09).
- */
-export type CommittedTelegramStep = (
-  tx: Transaction,
-  eventId: number,
-) => Promise<readonly SentMessage[]>;
-
-/**
- * The second step of an entry of the Telegram deletions list, outside any transaction:
- * asks Telegram once to delete each of the `sent` messages, whatever its age, and gives
- * the answers (sensitive-data.md section 2.1, step 3; CL-TEL-09).
- */
-export type TelegramDeletionStep = (
-  db: Database,
-  sent: readonly SentMessage[],
-) => Promise<DeletionOutcome>;
-
-/** An entry of the Telegram deletions list (module map section 1.10): its two steps. */
-export type TelegramDeletion = Readonly<{
-  discardPending: CommittedTelegramStep;
-  deleteSent: TelegramDeletionStep;
-}>;
 
 /**
  * What the Telegram step gave: the identifiers of the sent messages that its committed
@@ -80,40 +33,11 @@ export type SentMessagesDeleted = Readonly<{
   outcome: DeletionOutcome;
 }>;
 
-/** The two reaction lists that a withdrawal runs (module map section 1.10). */
-export type WithdrawalLists = Readonly<{
-  eventErasers: readonly EventEraser[];
-  telegramDeletions: readonly TelegramDeletion[];
-}>;
-
-// The event erasers (module map section 1.10), run in the erasure's transaction before the
-// Lot 1 erasers, in this order. Each Lot 2 area's eraser task fills its slot with one
-// import and one entry, with the test that proves it (CL-DSN-16).
-const LOT2_EVENT_ERASERS: readonly EventEraser[] = [
-  // notifications
-  // alerts
-  // tracking
-  // detection
-];
-
-// The Telegram deletions (module map section 1.10), run before the erasure's transaction.
-// The notifications task fills its slot with one import and one entry.
-const LOT2_TELEGRAM_DELETIONS: readonly TelegramDeletion[] = [
-  // notifications
-];
-
 /** What a Telegram step with no entry gives: no message read, none deleted (CL-TEL-09). */
 export const NOTHING_DELETED: SentMessagesDeleted = {
   sentMessageIds: [],
   outcome: { deletedCount: 0, refused: [], unreachable: [] },
 };
-
-/** The lists of this build: empty while Lot 2 is not active (module map section 1.10). */
-function reactionLists(): WithdrawalLists {
-  return isLotActive(2)
-    ? { eventErasers: LOT2_EVENT_ERASERS, telegramDeletions: LOT2_TELEGRAM_DELETIONS }
-    : { eventErasers: [], telegramDeletions: [] };
-}
 
 /** `deleted` with the messages `sent` of one more entry and the outcome of their deletion (CL-TEL-09). */
 export function addDeleted(

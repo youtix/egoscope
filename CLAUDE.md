@@ -221,7 +221,8 @@ gives no difference.
 - One journey per screen task, in `e2e/<screen>.spec.ts` (`e2e/lot2/` for Lot 2), its titles
   citing the requirement IDs it verifies, as in unit tests.
 - Take `test` and `expect` from `e2e/fixtures/test.ts`, which bring the accessibility watch of
-  the next section.
+  the next section, and in a folder of sweeps from `e2e/fixtures/sweep-test.ts`, which adds the
+  rows that the sweeps share.
 - Locate elements by role and label (`getByRole`, `getByLabel`), as a person and a screen
   reader find them, never by CSS, XPath or a test id, and act on them as a person does, never
   with `dispatchEvent`, before which the watch cannot check the page. No sleeps and no waiting
@@ -272,10 +273,17 @@ gives no difference.
   add to: it narrows the list to its own rows, or pages to them. A journey that must change or
   remove rows it cannot create through the app seeds an instance with the `instance` fixture of
   `e2e/fixtures/test.ts`: the rows of a per-caller scenario of `src/lib/testing/instances/`,
-  registered in `src/lib/testing/seed.ts`, which carry the test's own key. Three folders each
-  have a start of the Lot 1 build, with its own database: `e2e/first-start/`, on both devices, which
-  only reads (`scenarios: []`, no instance, nothing changed through the app), as
-  `playwright.config.test.ts` guards; `e2e/sweeps/`, on both; `e2e/lot1-journey/`, on the phone.
+  registered in `src/lib/testing/seed.ts`, which carry the test's own key. The sweeps
+  (`e2e/sweeps/` and any folder of `e2e/` whose name ends in `sweeps`) change nothing through the
+  app, so the tests that one worker runs share their rows: their `instance.seed` writes a
+  per-caller scenario once for the worker and gives every later test the same answer, and a test
+  that needs several rows of one scenario asks for numbered copies. Rows of each test's own would
+  pile up on the one server of the sweeps, where Home proposes every validated type for every
+  player with an import; lint refuses, in these folders, `test` from `e2e/fixtures/test.ts` and
+  `seedInstance`. Three folders each have a start of the Lot 1 build, with its own database:
+  `e2e/first-start/`, on both devices, which only reads (`scenarios: []`, no instance, nothing
+  changed through the app), as `playwright.config.test.ts` guards; `e2e/sweeps/`, on both;
+  `e2e/lot1-journey/`, on the phone.
 - A route handler or a proxy rewrite that redirects answers with a relative `Location`, because
   under `next start --hostname 127.0.0.1` Next.js builds `request.url` in a route handler with
   the host `localhost` and treats a proxy rewrite as a request of its own, so an absolute

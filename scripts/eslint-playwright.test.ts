@@ -4,15 +4,26 @@
 // the space after its requirement IDs, no raw locator in a spec, no event that a test
 // dispatches on a locator, and no empty pattern but the parameter of a fixture that
 // depends on no other; and that the specs and their helpers, unlike src/, may import
-// development dependencies. Deliberate violations are linted in the probe project of
+// development dependencies; and that a folder of sweeps takes its `test` and its rows from
+// e2e/fixtures/sweep-test.ts alone. Deliberate violations are linted in the probe project of
 // lint-probes.ts; the other probes of eslint.config.ts are in eslint.config.test.ts.
-import { afterAll, describe, expect, it } from 'vitest';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createProbes, PROBE_TIMEOUT_MS } from './lint-probes';
 
-const { ruleIds, remove } = createProbes();
 const SPEC = 'e2e/smoke.spec.ts';
 const HELPER = 'e2e/fixtures.ts';
+// A spec and a helper of the sweeps, and of a folder with another name of that ending.
+const SWEEP_FILES = [
+  'e2e/sweeps/probe.spec.ts',
+  'e2e/sweeps/probe.ts',
+  'e2e/lot2-sweeps/probe.spec.ts',
+  'e2e/lot2-sweeps/probe.ts',
+];
+const { project, lint, ruleIds, remove } = createProbes(SWEEP_FILES);
 
 /** An end-to-end spec whose suite holds `body`. */
 const inSpec = (body: string): string =>
@@ -27,7 +38,22 @@ const inTest = (statement: string): string =>
 /** An end-to-end spec whose one test bears `title`. */
 const titled = (title: string): string => inSpec(`  test('${title}', () => undefined);`);
 
+/** What the restricted imports report in a file named `file` that holds `statement` alone. */
+async function refusedImports(file: string, statement: string): Promise<readonly string[]> {
+  const messages = await lint(file, `${statement}\n`);
+  return messages
+    .filter(({ ruleId }) => ruleId === 'no-restricted-imports')
+    .map(({ message }) => message);
+}
+
 describe('the Playwright override', { timeout: PROBE_TIMEOUT_MS }, () => {
+  // Each file must exist before the first lint, so that the TypeScript project service sees it.
+  beforeAll(() => {
+    for (const file of SWEEP_FILES) {
+      mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+      writeFileSync(path.join(project, file), 'export {};\n');
+    }
+  });
   afterAll(remove);
 
   it.each([
@@ -180,6 +206,40 @@ describe('the Playwright override', { timeout: PROBE_TIMEOUT_MS }, () => {
       expect(await ruleIds('src/lib/probe/probe.ts', code)).toContain(
         'import-x/no-extraneous-dependencies',
       );
+    });
+  });
+
+  describe('the files of a folder of sweeps', () => {
+    describe.each(SWEEP_FILES)('%s', (file) => {
+      it.each([
+        ['the test of the other specs', "import { test } from '../fixtures/test';"],
+        ['the expect of the other specs', "import { expect } from '../fixtures/test';"],
+        ['every name of the other specs', "import * as specs from '../fixtures/test';"],
+        ['the test of the other specs by its file', "import { test } from '../fixtures/test.ts';"],
+        ['the key of a test', "import { instanceKey } from '../fixtures/instances';"],
+        ['the seed of a test', "import { seedInstance } from '../fixtures/instances';"],
+        ["Playwright's own test", "import { test } from '@playwright/test';"],
+        ["Playwright's own expect", "import { expect } from '@playwright/test';"],
+      ])('refuses %s, and names the file to take instead', async (_kind, statement) => {
+        expect(await refusedImports(file, statement)).toStrictEqual([
+          expect.stringContaining('e2e/fixtures/sweep-test.ts'),
+        ]);
+      });
+
+      it.each([
+        ['the test of the sweeps', "import { expect, test } from '../fixtures/sweep-test';"],
+        ['a type', "import type { InstanceAnswer } from '../fixtures/instances';"],
+        ["another name of Playwright's", "import { errors } from '@playwright/test';"],
+      ])('takes %s', async (_kind, statement) => {
+        expect(await refusedImports(file, statement)).toStrictEqual([]);
+      });
+    });
+
+    it.each([
+      "import { expect, test } from './fixtures/test';",
+      "import { instanceKey, seedInstance } from './fixtures/instances';",
+    ])('are alone in this: a spec outside them takes %s', async (statement) => {
+      expect(await refusedImports(SPEC, statement)).toStrictEqual([]);
     });
   });
 });

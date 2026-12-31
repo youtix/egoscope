@@ -16,7 +16,7 @@ import { withdrawnEventCount } from '@/lib/events';
 import { get, reactivate, withdraw } from '@/lib/players';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
-import { applySeed, DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
+import { applySeed, DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { deletePlayerData } from '@/lib/withdrawal';
 
@@ -25,10 +25,12 @@ import { deletePlayerDataAction } from './actions';
 import type { Database, getDb } from '@/lib/db';
 import type { Registry } from '@/lib/scheduler';
 
-// The database that `getDb()` gives the action, the server's log, and what `redirect()`
-// throws in these tests: the address it sends the device to.
+// The database that `getDb()` gives the action, what runs before a setting is read, which one
+// test makes fail, the server's log, and what `redirect()` throws in these tests: the address
+// it sends the device to.
 const harness = vi.hoisted(() => ({
   getDb: vi.fn<typeof getDb>(),
+  beforeSetting: vi.fn<() => Promise<void>>(),
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   Redirected: class Redirected extends Error {
     readonly to: string;
@@ -45,6 +47,16 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
 }));
 vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
+vi.mock(import('@/lib/params'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    getParam: async (db, key) => {
+      await harness.beforeSetting();
+      return original.getParam(db, key);
+    },
+  };
+});
 vi.mock(import('next/navigation'), async (importOriginal) => ({
   ...(await importOriginal()),
   redirect: (to: string) => {
@@ -77,6 +89,7 @@ const writtenSchema = z.object({ player: z.object({ id: z.string() }) });
 const DELETED = {
   status: 'deleted',
   outcome: { deletedCount: 0, refused: [], unreachable: [] },
+  zone: 'Europe/Paris',
 };
 const GONE = { status: 'gone' };
 const UNAVAILABLE = {
@@ -168,6 +181,9 @@ async function expectNothingDone(db: Database, playerId: string): Promise<void> 
   expect(steps).toStrictEqual([]);
 }
 
+/** Every line that the action logged, of any level. */
+const logged = () => Object.values(harness.logger).flatMap((method) => method.mock.calls);
+
 const taskKeys = (tasks: Registry): readonly string[] => tasks.map(({ key }) => key);
 
 /**
@@ -212,16 +228,32 @@ describe('deletePlayerDataAction', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     ]);
   });
 
-  it('[CL-TEL-09] answers what the deletion says of the messages already sent', async () => {
+  it('[CL-TEL-09] answers what the deletion says of the messages already sent, with the zone of the settings, and logs nothing', async () => {
     const db = await servedDatabase();
     const { playerId, version } = await withdrawnPlayer(db);
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
     const outcome = { deletedCount: 2, refused: [{ sentAt: AT, isDigest: true }], unreachable: [] };
     vi.mocked(deletePlayerData).mockResolvedValueOnce({ ok: true, value: outcome });
 
     await expect(deletePlayerDataAction(playerId, version)).resolves.toStrictEqual({
       status: 'deleted',
       outcome,
+      zone: 'America/New_York',
     });
+    expect(logged()).toStrictEqual([]);
+  });
+
+  it('[CL-TEL-09] [JOU-24] reads the zone before the erasure, so that a reading that fails deletes nothing', async () => {
+    const db = await servedDatabase();
+    const { playerId, version } = await withdrawnPlayer(db);
+    harness.beforeSetting.mockRejectedValueOnce(new Error('The settings cannot be read.'));
+
+    await expect(deletePlayerDataAction(playerId, version)).rejects.toThrow(
+      'The settings cannot be read.',
+    );
+
+    expect(deletePlayerData).toHaveBeenCalledTimes(0);
+    await expectNothingDone(db, playerId);
   });
 
   it.each([

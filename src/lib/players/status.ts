@@ -2,13 +2,14 @@ import 'server-only';
 
 import { and, eq, isNull, lt, or } from 'drizzle-orm';
 
-import { followedPlayers, isUuid, playerStatusChanges, updateVersioned } from '@/lib/db';
+import { followedPlayers, playerStatusChanges, updateVersioned } from '@/lib/db';
 import { record } from '@/lib/journal';
 import { changedElsewhere, err, ok } from '@/lib/result';
 import { now } from '@/lib/time';
 
 import { fullListUnderLock } from './add';
-import { get, statusGates } from './queries';
+import { lockPlayer } from './lock';
+import { statusGates } from './queries';
 
 import type { MaximumReached } from './add';
 import type { PlayerDetail, PlayerStatus } from './queries';
@@ -99,28 +100,7 @@ function judged(player: PlayerDetail | null, target: Target): Result<PlayerDetai
   return player.rowVersion === target.expectedVersion ? ok(player) : err(changedElsewhere(player));
 }
 
-/**
- * The player `playerId`, read once his row is locked until the caller's transaction ends,
- * so that no other change of his commits between this read and the write that follows: two
- * changes at once answer as if one had run after the other (CL-IHM-18); null when he is gone
- * (CL-IHM-19).
- */
-async function lockedPlayer(tx: Transaction, playerId: string): Promise<PlayerDetail | null> {
-  // A malformed identifier names no player, and would make Postgres throw.
-  if (!isUuid(playerId)) {
-    return null;
-  }
-  // `for update`, never a weaker strength: under `for share` two changes at once would both
-  // pass the judgment, then deadlock on their writes. No test on one connection can tell.
-  await tx
-    .select({ id: followedPlayers.id })
-    .from(followedPlayers)
-    .where(eq(followedPlayers.id, playerId))
-    .for('update');
-  return get(tx, playerId);
-}
-
-/** Saves `set` on the player `playerId`, locked by `lockedPlayer` and judged at `expectedVersion`. */
+/** Saves `set` on the player `playerId`, locked by `lockPlayer` and judged at `expectedVersion`. */
 async function saveLocked(
   tx: Transaction,
   playerId: string,
@@ -141,7 +121,10 @@ async function allowedChange(
   playerId: string,
   { to, expectedVersion }: Readonly<{ to: PlayerStatus; expectedVersion: number }>,
 ): Promise<Result<PlayerDetail, StatusRefusal>> {
-  return judged(await lockedPlayer(tx, playerId), {
+  // `'update'`, never `'share'`: the change is judged under the lock, so under a share lock two
+  // changes at once would both pass the judgment, then deadlock on their writes. No test on one
+  // connection can tell.
+  return judged(await lockPlayer(tx, playerId, 'update'), {
     to,
     expectedVersion,
     allows: (from) => isAllowed(from, to),
@@ -249,7 +232,7 @@ export async function declinePauseSuggestion(
   playerId: string,
   expectedVersion: number,
 ): Promise<Result<undefined, StatusRefusal>> {
-  const player = judged(await lockedPlayer(tx, playerId), {
+  const player = judged(await lockPlayer(tx, playerId, 'update'), {
     to: 'paused',
     expectedVersion,
     allows: (status) => statusGates(status).pauseSuggestion,

@@ -1,9 +1,8 @@
-import { instanceKey, seedInstance } from '../fixtures/instances';
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import { turnPage } from './assert-links';
 
 import type { InstanceAnswer } from '../fixtures/instances';
-import type { APIRequestContext, Locator, Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 // The scenario that sets the page size of the lists to ten for the whole server, and writes
 // eleven active players, each with a request to do. Other sweeps add rows while these tests
@@ -29,6 +28,7 @@ const JOURNAL_INSTANCES = 6;
 const MAX_PAGES = 20;
 
 type JournalInstance = InstanceAnswer<'own-journal-entries'>;
+type SeedJournal = (name: 'own-journal-entries', copy: number) => Promise<JournalInstance>;
 
 /** The items of the list named `label` on the page shown. */
 const itemsOf = (page: Page, label: string): Locator =>
@@ -50,15 +50,11 @@ async function textsToTheLastPage(page: Page, texts: Locator): Promise<readonly 
   throw new Error(`The list at ${page.url()} shows more than ${String(MAX_PAGES)} pages.`);
 }
 
-/** Writes the entries of as many instances as pass one page, under keys derived from `key`. */
-async function seedJournal(
-  request: APIRequestContext,
-  key: string,
-): Promise<readonly JournalInstance[]> {
+/** Writes the entries of as many instances as pass one page: numbered copies of the scenario. */
+async function seedJournal(seed: SeedJournal): Promise<readonly JournalInstance[]> {
   const written: JournalInstance[] = [];
-  for (let index = 0; index < JOURNAL_INSTANCES; index += 1) {
-    const own = instanceKey({ testId: key, retry: index });
-    written.push(await seedInstance(request, own, 'own-journal-entries'));
+  for (let copy = 0; copy < JOURNAL_INSTANCES; copy += 1) {
+    written.push(await seed('own-journal-entries', copy));
   }
   return written;
 }
@@ -155,10 +151,9 @@ test.describe('the lists of the Lot 1 screens', () => {
 
     test('[IHM-18] [IHM-38] shows ten journal entries of a category and a period, and the next ones on request with both kept', async ({
       page,
-      request,
       instance,
     }) => {
-      const written = await seedJournal(request, instance.key);
+      const written = await seedJournal(instance.seed);
       const from = written[0]?.firstDay ?? '';
       const to = written.at(-1)?.secondDay ?? '';
       const filter = `category=user_action&from=${from}&to=${to}`;

@@ -5,7 +5,7 @@
  * none (IHM-57). The functions named `read…` run in the page and bring back what it holds;
  * the others judge it.
  */
-import { expect } from '../fixtures/test';
+import { expect } from '../fixtures/sweep-test';
 import { visit, WATCHED_ASSERTION_MS } from './crawl';
 
 import type { Visit } from './crawl';
@@ -255,9 +255,14 @@ export async function visitWhole(
   return visited;
 }
 
-/** Opens Home and waits until the worker of the app is active, so that it keeps what comes next. */
-export async function openWithWorker(page: Page): Promise<void> {
-  await page.goto('/');
+/**
+ * Opens Help and waits until the worker of the app is active, so that it keeps `next`, the screen
+ * that the test opens then. Every screen of the signed-in layout registers the worker; Help is
+ * short, and is no screen that the device keeps. Before Home, it opens Home itself: the app would
+ * show Help again in its place, the last screen that the owner left (CL-IHM-06).
+ */
+export async function openWithWorker(page: Page, next: Lot1Route): Promise<void> {
+  await page.goto(next.name === 'home' ? next.address : '/help');
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
   });
