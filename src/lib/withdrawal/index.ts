@@ -28,9 +28,10 @@ export type {
 } from './event-lists';
 export type { EventEraser, ScopeRefusal, ScopeVariant, UnreadSentMessage } from './erase-scope';
 
-// player-data.ts: deletePlayerData, with erase-player.ts beside it for the erasure's steps
+// player-data.ts: deletePlayerData, with erase-player.ts beside it for the erasure's steps and
+// player-lists.ts for the two lists of a player's deletion
 export { deletePlayerData } from './player-data';
-export type { CommittedPlayerTelegramStep, PlayerTelegramDeletion } from './player-data';
+export type { CommittedPlayerTelegramStep, PlayerTelegramDeletion } from './player-lists';
 export type { PlayerEraser } from './erase-player';
 
 // reapply.ts: reapplyLedger

@@ -65,4 +65,10 @@ export const DETECTION_VALUE_LABELS = {
     ['possible_historical_duplicate', 'Possible duplicate of a historical event'],
     ['description_to_review', 'Description to review'],
   ],
+  // --- The language of a press source, in the list of the sources and in their forms
+  // (COL-05, COL-17) ---------------------------------------------------------------------
+  Language: [
+    ['en', 'English'],
+    ['fr', 'French'],
+  ],
 } as const;

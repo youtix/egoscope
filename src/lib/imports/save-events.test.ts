@@ -506,11 +506,11 @@ describe('the events of a checked result', { timeout: DATABASE_TEST_TIMEOUT_MS }
     await expect(ledgerEntryCounts(db)).resolves.toMatchObject({ fingerprints: 0 });
   });
 
-  it('[IMP-27] [CL-IMP-16] never changes a detected or a calendar-derived event near those of the result', async () => {
+  it('[IMP-27] [CL-IMP-16] adds nothing and writes no source for the duplicate of a detected event, which stays unchanged beside a calendar-derived one', async () => {
     const games = await insertLeagueSeason(db, '2024-25');
     const [derivedGameId] = games.values();
     await insertCalendarType(db);
-    await insertDetectedEvent(db, {
+    const { id } = await insertDetectedEvent(db, {
       playerId: PLAYER,
       overrides: { referenceAt: new Date(Date.UTC(2021, 0, 15, 8)) },
     });
@@ -530,9 +530,9 @@ describe('the events of a checked result', { timeout: DATABASE_TEST_TIMEOUT_MS }
 
     const after = await db.select().from(events).orderBy(asc(events.id));
     expect(before).toHaveLength(2);
-    expect(after.slice(0, 2)).toStrictEqual(before);
-    expect(after[2]).toMatchObject({ id: idAt(outcome, 1), origin: 'historical' });
-    await expect(citedLinks()).resolves.toStrictEqual({ [idAt(outcome, 1)]: ['own-1'] });
+    expect(after).toStrictEqual(before);
+    expect(outcome).toMatchObject({ recorded: new Map([[1, id]]), sourcesWritten: 0 });
+    await expect(citedLinks()).resolves.toStrictEqual({});
   });
 
   it('[IMP-19] sends as many statements for 30 new events as for 3', async () => {

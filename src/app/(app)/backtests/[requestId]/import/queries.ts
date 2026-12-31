@@ -3,7 +3,7 @@ import 'server-only';
 import { checkPastedTextSize, readResult } from '@/lib/ai-exchange';
 import { get } from '@/lib/backtests';
 import { eventsOfPlayer } from '@/lib/events';
-import { correctionMessage } from '@/lib/imports';
+import { correctionMessage, detectedSources } from '@/lib/imports';
 import { paths } from '@/lib/navigation';
 import { getParams } from '@/lib/params';
 import { err, ok } from '@/lib/result';
@@ -14,7 +14,14 @@ import type { PreviewViewProps } from './preview-view';
 import type { ReadResultOutcome } from '@/lib/ai-exchange';
 import type { RequestDetail } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
-import type { CheckDecisions, CheckInput, Preview, PreviewEvent } from '@/lib/imports';
+import type { PlayerEvent } from '@/lib/events';
+import type {
+  CheckDecisions,
+  CheckInput,
+  DetectedSource,
+  Preview,
+  PreviewEvent,
+} from '@/lib/imports';
 import type { Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
 
@@ -76,9 +83,37 @@ function namedBy(event: PreviewEvent): readonly number[] {
 }
 
 /**
- * The saved historical events of the player that the preview names, each of which must
- * still exist, and those that an answer of the owner names: the form shows that answer
- * again even once its event is declined and names none (IMP-25, IMP-26, IMP-37).
+ * What the preview shows of the saved event `event`, historical or detected, a detected one
+ * with its sources among `detected`; nothing for a calendar-derived event, which no event of
+ * a result resembles (CL-IMP-29).
+ */
+function shownOf(
+  event: PlayerEvent,
+  detected: ReadonlyMap<number, readonly DetectedSource[]>,
+): readonly SavedEvent[] {
+  const { playerEventId, eventTypeId, description } = event;
+  const common = { playerEventId, eventTypeId, description };
+  if (event.origin === 'historical') {
+    return [{ ...common, referenceDate: event.referenceDate, sources: event.sources }];
+  }
+  if (event.origin === 'calendar') {
+    return [];
+  }
+  const { at, precision } = event.referenceDate;
+  return [
+    {
+      ...common,
+      detectedStatus: event.detectedStatus,
+      referenceDate: { at, precision },
+      sources: detected.get(playerEventId) ?? [],
+    },
+  ];
+}
+
+/**
+ * The saved events of the player, historical or detected, that the preview names, each of
+ * which must still exist, and those that an answer of the owner names: the form shows that
+ * answer again even once its event is declined and names none (IMP-25 to IMP-27, IMP-37).
  */
 async function savedEventsOf(
   db: Database,
@@ -91,13 +126,12 @@ async function savedEventsOf(
     return ok([]);
   }
   const recorded = await eventsOfPlayer(db, request.player.id);
-  const saved = recorded.flatMap((event): SavedEvent[] => {
-    if (event.origin !== 'historical' || !wanted.has(event.playerEventId)) {
-      return [];
-    }
-    const { playerEventId, eventTypeId, referenceDate, description, sources } = event;
-    return [{ playerEventId, eventTypeId, referenceDate, description, sources }];
-  });
+  const shown = recorded.filter(({ playerEventId }) => wanted.has(playerEventId));
+  const detected = await detectedSources(
+    db,
+    shown.filter((event) => event.origin === 'detected'),
+  );
+  const saved = shown.flatMap((event) => shownOf(event, detected));
   const found = new Set(saved.map(({ playerEventId }) => playerEventId));
   return named.every((id) => found.has(id)) ? ok(saved) : err('changed_meanwhile');
 }

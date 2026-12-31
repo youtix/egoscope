@@ -186,6 +186,12 @@ describe('the closed list of journal messages', () => {
     ]);
   });
 
+  it('[TEL-34] [TRV-42] says of a message that could not be sent that a later message announces it, not that it is tried again', () => {
+    expect(storedText('telegram_message_failed', { category: 'alerts' })).toBe(
+      'A Telegram message about alerts could not be sent. What it announces stays in the app; if it still holds, a later message announces it once Telegram delivers again. What to do: nothing; if the link is broken, link Telegram again in the notification settings.',
+    );
+  });
+
   it('[TEL-34] journals a failed or discarded message without a category, a failure as a warning', () => {
     expect([
       storedText('telegram_service_message_failed', { message: 'pass_digest' }),
