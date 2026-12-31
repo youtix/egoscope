@@ -1,24 +1,16 @@
 'use server';
 
-import { eq } from 'drizzle-orm';
 import { refresh } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth';
-import { acceptSupplement, proposedSupplements } from '@/lib/backtests';
-import { eventTypes, getDb } from '@/lib/db';
+import { acceptSupplement } from '@/lib/backtests';
+import { getDb, transaction } from '@/lib/db';
 import { paths } from '@/lib/navigation';
-import { ok } from '@/lib/result';
 import { requestRun } from '@/lib/scheduler';
-import { parseConfirmedPoints, sheetRefusalErrors } from '@/lib/screen-parts';
+import { sheetRefusalErrors } from '@/lib/screen-parts';
 import { registry } from '@/lib/tasks';
-import {
-  checklistFor,
-  coverageThresholdBounds,
-  recordProposedSupplements,
-  sheetContent,
-  validate,
-} from '@/lib/taxonomy';
+import { coverageThresholdBounds, sheetContent } from '@/lib/taxonomy';
 import { label, sentence } from '@/lib/wording';
 
 import {
@@ -27,6 +19,7 @@ import {
   incompleteSheetSentence,
   VALIDATION_TARGET,
 } from './schema';
+import { validated } from './validation';
 
 import type {
   AcceptanceState,
@@ -35,9 +28,9 @@ import type {
   ValidationTarget,
 } from './schema';
 import type { SupplementRefusal } from '@/lib/backtests';
-import type { Database, Transaction } from '@/lib/db';
-import type { Result } from '@/lib/result';
-import type { EventTypeRow, ValidationRefusal } from '@/lib/taxonomy';
+import type { ArticleStatusRefusal } from '@/lib/collection';
+import type { Database, DatabaseError } from '@/lib/db';
+import type { ValidationRefusal } from '@/lib/taxonomy';
 
 /** A refusal written as a message on the whole form, which no box explains. */
 const failed = (message: string): ValidationState => ({ status: 'failed', message, errors: {} });
@@ -50,9 +43,21 @@ const ACCEPTANCE_DONE: AcceptanceState = { status: 'succeeded' };
 const failedAcceptance = (message: string): AcceptanceState => ({ status: 'failed', message });
 const ACCEPTANCE_UNAVAILABLE = failedAcceptance(sentence('backtests.actionUnavailable'));
 
-/** What the checklist form shows of a refusal of `validate` (TAX-01, TAX-12, CL-IHM-18). */
-function refusalState(refusal: ValidationRefusal): ValidationState {
+/**
+ * What the checklist form shows of a refusal of the validation (TAX-01, TAX-12, CL-IHM-18):
+ * a refusal of the requeue of its articles, a string, or a missing database can only be
+ * tried again.
+ */
+function refusalState(
+  refusal: ValidationRefusal | ArticleStatusRefusal | DatabaseError,
+): ValidationState {
+  if (typeof refusal === 'string') {
+    return VALIDATION_UNAVAILABLE;
+  }
   switch (refusal.kind) {
+    case 'database-not-configured': {
+      return VALIDATION_UNAVAILABLE;
+    }
     case 'no_longer_exists': {
       return TYPE_GONE;
     }
@@ -86,40 +91,6 @@ function refusalState(refusal: ValidationRefusal): ValidationState {
   }
 }
 
-/** The calendar derivation of the stored type `typeId`, which decides its dating point (CL-TAX-20). */
-async function storedDerivation(
-  tx: Transaction,
-  typeId: string,
-): Promise<Pick<EventTypeRow, 'calendarDerivation'>> {
-  const [stored] = await tx
-    .select({ calendarDerivation: eventTypes.calendarDerivation })
-    .from(eventTypes)
-    .where(eq(eventTypes.id, typeId));
-  return stored ?? { calendarDerivation: null };
-}
-
-/**
- * The composition of a validation (module map section 1.7, TAX-20, CL-BKT-25): the type
- * validated with the points of its stored checklist that the form confirmed, then the
- * supplementary requests proposed for it counted on its version 1, in the transaction
- * `tx`, so that the validation and its count are committed together or not at all.
- */
-async function validated(
-  tx: Transaction,
-  { typeId, expectedVersion }: ValidationTarget,
-  formData: FormData,
-): Promise<Result<EventTypeRow, ValidationRefusal>> {
-  const points = checklistFor(await storedDerivation(tx, typeId));
-  const confirmed = parseConfirmedPoints(formData, points, CHECKLIST_PREFIX);
-  const validation = await validate(tx, typeId, { confirmed, expectedVersion });
-  if (!validation.ok) {
-    return validation;
-  }
-  const proposals = await proposedSupplements(tx, { eventTypeId: typeId });
-  await recordProposedSupplements(tx, validation.value.version.id, proposals.length);
-  return ok(validation.value.type);
-}
-
 /**
  * Sends a device without an open session back to `path`, whose guard sends it to the login
  * page or to "Choose your password" (IHM-10, TRV-58): a Server Action is a public endpoint,
@@ -141,8 +112,9 @@ async function database(): Promise<Database | null> {
 /**
  * Validates a proposal from its screen (TAX-12, TAX-19, TAX-20, CA-TAX-01, CA-TAX-02,
  * CA-TAX-11): for an open session only, with the points of its checklist that the owner
- * confirmed, if it is still at the version the screen showed (CL-IHM-18). The validation and
- * the count of the supplementary requests that it proposes are one transaction; once it is
+ * confirmed, if it is still at the version the screen showed (CL-IHM-18). The validation,
+ * the count of the supplementary requests that it proposes and, from Lot 2, the requeue of
+ * the articles that waited for it are one transaction, which any refusal rolls back; once it is
  * committed, the runs of the work it recorded are asked, the calendar derivation of a
  * calendar-derived type first, then the recalculation (CL-SEN-16), and the screen is read
  * again, with the supplements to accept. A refusal keeps the boxes the owner checked, with
@@ -162,7 +134,7 @@ export async function validateType(
   if (db === null) {
     return VALIDATION_UNAVAILABLE;
   }
-  const result = await db.transaction(async (tx) => validated(tx, parsed.data, formData));
+  const result = await transaction(async (tx) => validated(tx, parsed.data, formData));
   if (!result.ok) {
     return refusalState(result.error);
   }

@@ -6,6 +6,7 @@ import {
   createTestDatabase,
   eventTypes,
   playerIndicators,
+  serveTestDatabase,
   typeSheetVersions,
 } from '@/lib/db';
 import {
@@ -145,6 +146,7 @@ describe('the actions of the validation screen', { timeout: DATABASE_TEST_TIMEOU
     onTestFinished(installFakeClock(fixedClock(NOW)));
     const database = await createTestDatabase();
     onTestFinished(database.close);
+    onTestFinished(serveTestDatabase(database));
     db = database.db;
     steps = [];
     const transaction = db.transaction.bind(db);
