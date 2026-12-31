@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -47,6 +49,7 @@ vi.mock(import('next/navigation'), async (importOriginal) => ({
 
 const PLAN_KEY = 'wake:plan';
 const A_DAY_IN_SECONDS = 86_400;
+const STORED_PLAN = { planned: true };
 const NOTHING_SENT: SaveState = {};
 const NOT_SAVED = 'The app cannot save this setting right now: try again in a few minutes.';
 const ADDRESS_BOUNDS =
@@ -75,10 +78,10 @@ async function load() {
   const actions = await import('./actions');
   const { processFakeRuntimeCache } = await import('@/lib/runtime-cache');
   const cache = processFakeRuntimeCache();
-  await cache.set(PLAN_KEY, { planned: true }, A_DAY_IN_SECONDS);
+  await cache.set(PLAN_KEY, STORED_PLAN, A_DAY_IN_SECONDS);
   const isPlanKept = async () => {
     const read = await cache.get(PLAN_KEY);
-    return read.ok && read.value !== null;
+    return read.ok && isDeepStrictEqual(read.value, STORED_PLAN);
   };
   return { ...actions, isPlanKept };
 }

@@ -67,7 +67,7 @@ export type PlanContent = Omit<WakePlan, 'deploymentId'>;
 
 /** Why a tick must check the database: no plan it can trust, or no cache to read it from. */
 export type PlanUnusable = Readonly<{
-  kind: 'missing' | 'unreadable' | 'foreign' | 'stale' | 'unavailable';
+  kind: 'missing' | 'invalidated' | 'unreadable' | 'foreign' | 'stale' | 'unavailable';
 }>;
 
 /** A plan that a tick can trust, with its earliest due instant, or the reason to check the database. */
@@ -77,6 +77,9 @@ export type PlanReading =
 
 /** The cache key of the plan. */
 export const PLAN_KEY = 'wake:plan';
+
+/** What `invalidate` leaves under `PLAN_KEY` in place of the plan. */
+export const INVALIDATED_PLAN = 'invalidated';
 
 /** How old a plan may be before a tick checks the database anyway: the hourly safety check. */
 export const PLAN_MAX_AGE_MS = 3_600_000;
@@ -117,10 +120,11 @@ function earliestOf(entries: readonly WakeEntry[]): EpochMs | null {
 /**
  * Reads the wake plan for a tick at `at`, without the database (module map §1.6 step 4,
  * §1.9): the plan, with its earliest due instant, when the tick can trust it; otherwise
- * the reason to check the database: no plan, one the cache garbled, one another
- * deployment wrote, one computed more than an hour away from `at` (the hourly safety
- * check, which runs the run check, TRV-31), or a cache that fails. Without a deployment
- * id from the host, plans carry none, and a new deployment is caught by the hourly check.
+ * the reason to check the database: no plan, the mark of an invalidated one, whatever the
+ * deployment that left it, one the cache garbled, one another deployment wrote, one computed
+ * more than an hour away from `at` (the hourly safety check, which runs the run check,
+ * TRV-31), or a cache that fails. Without a deployment id from the host, plans carry none,
+ * and a new deployment is caught by the hourly check.
  */
 export async function readPlan(at: EpochMs): Promise<PlanReading> {
   const read = await runtimeCache().get(PLAN_KEY);
@@ -130,11 +134,13 @@ export async function readPlan(at: EpochMs): Promise<PlanReading> {
   if (read.value === null) {
     return unusable('missing');
   }
-  const parsed = planSchema.safeParse(read.value);
-  if (!parsed.success) {
+  if (read.value === INVALIDATED_PLAN) {
+    return unusable('invalidated');
+  }
+  const { success, data: plan } = planSchema.safeParse(read.value);
+  if (!success) {
     return unusable('unreadable');
   }
-  const plan = parsed.data;
   if (plan.deploymentId !== thisDeployment()) {
     return unusable('foreign');
   }

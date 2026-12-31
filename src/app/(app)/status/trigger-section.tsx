@@ -14,6 +14,7 @@ import type { ReactNode } from 'react';
 // Why a tick cannot trust the wake plan, in words.
 const UNUSABLE_PLANS = {
   missing: 'crossCutting.statusPlanMissing',
+  invalidated: 'crossCutting.statusPlanMissing',
   unreadable: 'crossCutting.statusPlanUnreadable',
   foreign: 'crossCutting.statusPlanForeign',
   stale: 'crossCutting.statusPlanStale',

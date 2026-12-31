@@ -6,6 +6,7 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { PLAN_KEY, TASK_KEYS } from './plan';
 
 import type { PlanContent } from './plan';
+import type { FixedClock } from '@/lib/time';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
 const COMPUTED_AT = toEpochMs(Date.UTC(2026, 10, 21, 9));
@@ -27,12 +28,13 @@ const CONTENT: PlanContent = {
 const UNWRITTEN = { ok: true, written: false };
 const WRITTEN = { ok: true, written: true };
 const UNAVAILABLE = { ok: false, error: { kind: 'unavailable' } };
+const INVALIDATED = { ok: false, error: { kind: 'invalidated' } };
 
-/** The wake plan as deployment `dpl_first` loads it, over the process's fake cache. */
-async function deployment() {
+/** The wake plan as deployment `id` loads it, over the process's fake cache. */
+async function deployment(id = 'dpl_first') {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
-  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_first');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', id);
   const { processFakeRuntimeCache } = await import('@/lib/runtime-cache');
   return { fake: processFakeRuntimeCache(), ...(await import('.')) };
 }
@@ -55,8 +57,10 @@ function replay(calls: readonly Readonly<{ minutes: number }>[]) {
 }
 
 describe('the wake-up calls', () => {
+  let clock: FixedClock;
+
   beforeEach(() => {
-    const clock = fixedClock(at(10));
+    clock = fixedClock(at(10));
     vi.stubGlobal(PROCESS_FAKE, undefined);
     onTestFinished(installFakeClock(clock));
   });
@@ -210,11 +214,38 @@ describe('the wake-up calls', () => {
 
   describe('invalidate', () => {
     it('[TRV-25] [TRV-27] drops the plan, so that the next tick checks the database', async () => {
-      const { writePlan, invalidate, readPlan } = await deployment();
+      const { fake, writePlan, invalidate, readPlan, wakeAt } = await deployment();
       await writePlan(CONTENT);
 
       expect(await invalidate()).toStrictEqual({ ok: true });
-      expect(await readPlan(at(10))).toStrictEqual({ ok: false, error: { kind: 'missing' } });
+      expect(await readPlan(at(10))).toStrictEqual(INVALIDATED);
+      expect(await wakeAt(at(11), 'recalculation')).toStrictEqual(UNWRITTEN);
+      expect(await readPlan(at(11))).toStrictEqual(INVALIDATED);
+      expect(fake.writeCount(PLAN_KEY)).toBe(2);
+    });
+
+    it('[TRV-31] keeps the mark of the invalidated plan for an hour, to the millisecond', async () => {
+      const { invalidate, readPlan } = await deployment();
+      await invalidate();
+
+      clock.advance(60 * MINUTE - 1);
+      const beforeTheHour = await readPlan(clock.now());
+      clock.advance(1);
+      const atTheHour = await readPlan(clock.now());
+
+      expect([beforeTheHour, atTheHour]).toStrictEqual([
+        INVALIDATED,
+        { ok: false, error: { kind: 'missing' } },
+      ]);
+    });
+
+    it('[TRV-31] reads the mark that one deployment left as invalidated in another', async () => {
+      const first = await deployment();
+      await first.invalidate();
+
+      const second = await deployment('dpl_second');
+
+      expect(await second.readPlan(at(10))).toStrictEqual(INVALIDATED);
     });
 
     it('[TRV-31] answers unavailable while the cache fails', async () => {

@@ -210,6 +210,20 @@ describe('TriggerSection', () => {
     expect(nextWakeText()).toBe('No wake plan: the next call of the trigger checks the database.');
   });
 
+  it('[TRV-46] says that there is no wake plan once the plan is invalidated', async () => {
+    const { invalidate, TriggerSection, writePlan } = await load();
+    await writePlan({
+      computedAt: before(MINUTE_MS),
+      entries: [{ task: 'purge', dueAt: toEpochMs(AT + HOUR_MS) }],
+      probes: [],
+    });
+    await invalidate();
+
+    render(await TriggerSection());
+
+    expect(nextWakeText()).toBe('No wake plan: the next call of the trigger checks the database.');
+  });
+
   it.each([
     [
       'the cache garbled it',

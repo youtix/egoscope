@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { runtimeCache } from '@/lib/runtime-cache';
 import { now } from '@/lib/time';
 
-import { PLAN_KEY, readPlan, writePlan } from './plan';
+import { INVALIDATED_PLAN, PLAN_KEY, PLAN_MAX_AGE_MS, readPlan, writePlan } from './plan';
 
 import type { TaskKey } from './plan';
 import type { CacheFailure, CacheWrite } from '@/lib/runtime-cache';
@@ -14,6 +14,12 @@ export type WakeOutcome = Readonly<{ ok: true; written: boolean }> | CacheFailur
 
 // The database pass that the current async context runs in, if any.
 const pass = new AsyncLocalStorage<true>();
+
+const SECOND_MS = 1000;
+
+// An hour: a plan would be too old by then anyway, and if the cache loses the write of the new
+// plan, the mark cannot send every tick to the database for longer than that.
+const INVALIDATED_TTL_SECONDS = PLAN_MAX_AGE_MS / SECOND_MS;
 
 const UNWRITTEN: WakeOutcome = { ok: true, written: false };
 const UNAVAILABLE: WakeOutcome = { ok: false, error: { kind: 'unavailable' } };
@@ -57,7 +63,10 @@ export async function wakeAt(dueAt: EpochMs, task: TaskKey): Promise<WakeOutcome
 /**
  * Drops the wake plan, so that the next tick opens the database and the pass rewrites
  * it (module map §1.9): a schedule parameter or the time zone changed (TRV-25, TRV-27).
+ * The plan's key keeps for an hour a mark that says so, until the next plan replaces it. A
+ * deletion is not enough: the instance that wrote the plan takes an empty key for a write
+ * that the cache lost, and stays idle until an hour after its last pass.
  */
 export async function invalidate(): Promise<CacheWrite> {
-  return runtimeCache().delete(PLAN_KEY);
+  return runtimeCache().set(PLAN_KEY, INVALIDATED_PLAN, INVALIDATED_TTL_SECONDS);
 }
