@@ -36,6 +36,10 @@ vi.mock(import('./todo-list'), () => ({
   TodoListBlock: () => <p>The to-do list block</p>,
 }));
 // @ts-expect-error -- the real component is async, its stand-in is not
+vi.mock(import('./open-alerts'), () => ({
+  OpenAlertsBlock: () => <p>The open alerts block</p>,
+}));
+// @ts-expect-error -- the real component is async, its stand-in is not
 vi.mock(import('./first-launch'), () => ({
   FirstLaunch: () => <p>The first-launch block</p>,
 }));
@@ -139,6 +143,7 @@ describe('HomePage', () => {
       'Backtest in progress: a stand-in',
       'The system banners block',
       'The to-do list block',
+      'The open alerts block',
       'The last-updates block',
       'The first-launch block',
     ]);

@@ -359,6 +359,35 @@ describe('AlertLine', () => {
     ]);
   });
 
+  it('[ALE-15] [CL-ALE-23] writes the time remaining that it is given right after the game, and none otherwise', () => {
+    const shown = [
+      { timeRemaining: 'in 3 h 20', isFull: true },
+      { timeRemaining: null, isFull: true },
+      { isFull: true },
+    ].map((props) => {
+      const { container, unmount } = render(
+        <AlertLine
+          line={sheetLine({ status: 'canceled', cancellationReason: 'all_events_dismissed' })}
+          zone={ZONE}
+          sheetPath={paths.alertSheet}
+          plain={PLAIN}
+          {...props}
+        />,
+      );
+      const facts = factsOf(container).slice(2);
+      unmount();
+      return facts;
+    });
+
+    const game = ['Expected game', GAME_IN_FULL];
+    const reason = ['Reason', 'All events dismissed'];
+    expect(shown).toStrictEqual([
+      [game, ['Time remaining', 'in 3 h 20'], reason],
+      [game, reason],
+      [game, reason],
+    ]);
+  });
+
   it('[IHM-33] writes the player of a full line before its types', () => {
     const { container } = renderFull({});
 
