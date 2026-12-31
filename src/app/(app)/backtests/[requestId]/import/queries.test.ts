@@ -7,13 +7,22 @@ import * as schema from '@/lib/db';
 import { check } from '@/lib/imports';
 import { err, ok } from '@/lib/result';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
+  insertArticle,
+  insertArticleAttachment,
+  insertArticlePart,
+  insertCalendarType,
+  insertClassificationFact,
+  insertClassificationResult,
   insertDetectedEvent,
   insertEventSource,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
+  insertLeagueSeason,
   insertPlayer,
+  insertPressSource,
   insertRequest,
   leaguePlayerId,
   MEDIA_STORM,
@@ -137,6 +146,26 @@ describe('shownPreview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       overrides: { eventTypeId, sheetEventTypeId: eventTypeId, referenceDateOn: on },
     });
     return id;
+  }
+
+  /** Attaches an article under `link`, published at `retainedPublishedAt`, to the detected event. */
+  async function attach(
+    playerEventId: number,
+    link: string,
+    retainedPublishedAt: Date,
+  ): Promise<void> {
+    const { id: pressSourceId } = await insertPressSource(db);
+    const { id: articleId } = await insertArticle(db, {
+      pressSourceId,
+      overrides: { link, outletName: 'Hoops Wire', title: 'A late story', retainedPublishedAt },
+    });
+    const part = await insertArticlePart(db, { articleId, playerId: PLAYER });
+    const result = await insertClassificationResult(db, { articlePartId: part.id });
+    const { id: classificationFactId } = await insertClassificationFact(db, {
+      classificationResultId: result.id,
+      overrides: { outcome: 'attached', notRelevantReason: null },
+    });
+    await insertArticleAttachment(db, { articleId, playerEventId, classificationFactId });
   }
 
   /** What the real check answers of the text, for a request that exists. */
@@ -276,7 +305,7 @@ describe('shownPreview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[IMP-25] [IMP-26] [IMP-37] gives the saved events that a duplicate, a possible duplicate, one kept distinct and an answer on a declined event name, and no other', async () => {
+  it('[IMP-25] [IMP-26] [IMP-37] gives the saved events, a detected one included, that a duplicate, a possible duplicate, one kept distinct and an answer on a declined event name, and no other', async () => {
     const duplicate = await saved(DAYS[0]);
     const possible = await saved(DAYS[1], FEUD);
     const distinct = await saved(DAYS[2]);
@@ -315,6 +344,115 @@ describe('shownPreview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       factsOf(possible, FEUD, DAYS[1]),
       factsOf(distinct, MEDIA_STORM, DAYS[2]),
       factsOf(declined, FEUD, DAYS[3]),
+      {
+        playerEventId: detected,
+        eventTypeId: MEDIA_STORM,
+        detectedStatus: 'detected',
+        referenceDate: { at: AT, precision: 'exact' },
+        description: 'Every outlet covered the player on the same day.',
+        sources: [],
+      },
+    ]);
+  });
+
+  it('[CL-IMP-29] gives no calendar-derived event, even one that an answer sent by hand names', async () => {
+    const possible = await saved(DAYS[0], FEUD);
+    const season = await insertLeagueSeason(db, '2024-25');
+    const [derivedGameId] = season.values();
+    await insertCalendarType(db);
+    const [derived] = await db
+      .insert(schema.events)
+      .values({
+        playerId: PLAYER,
+        eventTypeId: BIRTHDAY,
+        sheetEventTypeId: BIRTHDAY,
+        sheetVersionNumber: 1,
+        origin: 'calendar',
+        referenceDateOn: DAYS[0],
+        description: 'The player plays on their birthday.',
+        derivedGameId,
+      })
+      .returning();
+
+    const { savedEvents } = await shownOf(resultOf(DAYS[0]), {
+      answers: [
+        { position: 1, playerEventId: derived?.id ?? UNKNOWN_ID, answer: 'distinct_facts' },
+      ],
+    });
+
+    expect(derived).toMatchObject({ origin: 'calendar' });
+    expect(savedEvents).toStrictEqual([factsOf(possible, FEUD, DAYS[0])]);
+  });
+
+  it('[IMP-27] [IMP-25] shows a preview that names a detected event as a duplicate and a dismissed one as a possible duplicate, with their articles, their sources and their state', async () => {
+    const duplicateAt = new Date(Date.UTC(2024, 0, 10, 18));
+    const possibleAt = new Date(Date.UTC(2024, 1, 10, 6));
+    const { id: duplicate } = await insertDetectedEvent(db, {
+      playerId: PLAYER,
+      overrides: { referenceAt: duplicateAt },
+    });
+    const { id: possible } = await insertDetectedEvent(db, {
+      playerId: PLAYER,
+      overrides: {
+        eventTypeId: FEUD,
+        sheetEventTypeId: FEUD,
+        referenceAt: possibleAt,
+        referenceDatePrecision: 'approximate',
+        detectedStatus: 'dismissed',
+        dismissalReason: 'old_fact',
+        dismissedAt: new Date(AT),
+      },
+    });
+    await attach(duplicate, 'https://wire.example/late?utm_source=feed', duplicateAt);
+    await insertEventSource(db, {
+      playerEventId: duplicate,
+      overrides: { publicationAt: possibleAt, publicationPrecision: 'exact' },
+    });
+
+    const { checked, savedEvents } = await shownOf(resultOf(DAYS[0], DAYS[1]));
+
+    expect(checked).toMatchObject({
+      value: {
+        events: [
+          { outcome: 'duplicate_not_added', of: { playerEventId: duplicate } },
+          { possibleDuplicates: [{ playerEventId: possible, answer: null }] },
+        ],
+      },
+    });
+    expect(savedEvents).toStrictEqual([
+      {
+        playerEventId: duplicate,
+        eventTypeId: MEDIA_STORM,
+        detectedStatus: 'detected',
+        referenceDate: { at: duplicateAt.getTime(), precision: 'exact' },
+        description: 'Every outlet covered the player on the same day.',
+        sources: [
+          {
+            position: 1,
+            url: 'https://wire.example/late?utm_source=feed',
+            cleanedUrl: 'https://wire.example/late',
+            outlet: 'Hoops Wire',
+            title: 'A late story',
+            publishedAt: duplicateAt.getTime(),
+          },
+          {
+            position: 2,
+            url: 'https://news.example.com/media-storm',
+            cleanedUrl: 'https://news.example.com/media-storm',
+            outlet: 'Courtside Daily',
+            title: 'A day of wide coverage',
+            publishedAt: possibleAt.getTime(),
+          },
+        ],
+      },
+      {
+        playerEventId: possible,
+        eventTypeId: FEUD,
+        detectedStatus: 'dismissed',
+        referenceDate: { at: possibleAt.getTime(), precision: 'approximate' },
+        description: 'Every outlet covered the player on the same day.',
+        sources: [],
+      },
     ]);
   });
 

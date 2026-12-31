@@ -20,14 +20,7 @@ import {
   ledgerEntryCounts,
   MEDIA_STORM,
 } from '@/lib/testing';
-import {
-  addDays,
-  fixedClock,
-  gameDayStart,
-  installFakeClock,
-  toEpochMs,
-  toIsoDate,
-} from '@/lib/time';
+import { addDays, fixedClock, installFakeClock, toEpochMs, toIsoDate } from '@/lib/time';
 
 import { findDuplicates, replacementScope } from './duplicates';
 
@@ -396,11 +389,9 @@ describe('the correspondences of a research result', { timeout: DATABASE_TEST_TI
       ).toStrictEqual([added({ possible: [other], keptFrom: original }), resultDuplicate(0)]);
     });
 
-    it("[CL-IMP-29] never takes another player's event, a detected event or a calendar-derived event as a candidate", async () => {
+    it("[CL-IMP-29] never takes another player's event or a calendar-derived event as a candidate", async () => {
       const day = await calendarDay();
       await saved(day, { playerId: OTHER_PLAYER, links: [LINK] });
-      const referenceAt = new Date(gameDayStart(day));
-      await insertDetectedEvent(db, { playerId: PLAYER, overrides: { referenceAt } });
       const results = [result(day, { links: [LINK] }), result(day, { eventTypeId: BIRTHDAY })];
 
       expect(await find(results)).toStrictEqual([added(), added()]);
