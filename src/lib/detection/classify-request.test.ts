@@ -31,6 +31,7 @@ import {
   insertPlayer,
   insertPressSource,
   insertRequest,
+  insertSighting,
   leaguePlayerId,
   MEDIA_STORM,
 } from '@/lib/testing';
@@ -60,9 +61,9 @@ const PAUSED = leaguePlayerId('p07');
 /** An article of two sources: the one that carried it first is in New York, the other in Kolkata. */
 type World = Readonly<{ db: Database; articleId: number; pressSourceId: number }>;
 
-/** Writes an article first carried by a source of `zone`, a second source of another zone. */
+/** Writes an article first carried by a source of `zone`, then by one of Kolkata. */
 async function article(db: Database, zone: string | null): Promise<Omit<World, 'db'>> {
-  await insertPressSource(db, { overrides: { outletTimeZone: 'Asia/Kolkata' } });
+  const other = await insertPressSource(db, { overrides: { outletTimeZone: 'Asia/Kolkata' } });
   const first = await insertPressSource(db, { overrides: { outletTimeZone: zone } });
   const written = await insertArticle(db, {
     pressSourceId: first.id,
@@ -74,6 +75,11 @@ async function article(db: Database, zone: string | null): Promise<Omit<World, '
       retainedPublishedAt: new Date(PUBLISHED),
       firstCollectedAt: COLLECTED,
     },
+  });
+  await insertSighting(db, {
+    articleId: written.id,
+    pressSourceId: other.id,
+    overrides: { firstSeenAt: new Date(NOW + HOUR_MS) },
   });
   return { articleId: written.id, pressSourceId: first.id };
 }
@@ -152,7 +158,7 @@ describe(
       await insertEventType(db);
     }, DATABASE_TEST_TIMEOUT_MS);
 
-    /** The first player, followed, his part of a queued article, and the article. */
+    /** The first player, followed, their part of a queued article, and the article. */
     async function onePlayer(zone: string | null = 'America/New_York') {
       const world = await article(db, zone);
       await follow(db, 'p01', { displayName: 'Orrin Vale' });
@@ -185,6 +191,13 @@ describe(
         coverageThresholdDays: 2,
       });
       await insertCalendarType(db);
+      // Proposed, so only the calendar list may name it, never the do-not-repropose list.
+      await insertCalendarType(db, {
+        id: 'former-team-game',
+        name: 'Game against a former team',
+        calendarDerivation: 'former_team',
+        status: 'proposed',
+      });
       await insertEventType(db, {
         id: 'tattoo-reveal',
         name: 'Tattoo reveal',
@@ -261,7 +274,8 @@ describe(
         `"known_in_advance":false,${example}}],` +
         '"do_not_repropose":[{"id":"tattoo-reveal","name":"Tattoo reveal","definition":""},' +
         '{"id":"trade-request","name":"Trade request","definition":"A player asks to be traded."}],' +
-        `"calendar_types":[{"id":"birthday","name":"Player's birthday","definition":"${wide}"}],` +
+        `"calendar_types":[{"id":"birthday","name":"Player's birthday","definition":"${wide}"},` +
+        `{"id":"former-team-game","name":"Game against a former team","definition":"${wide}"}],` +
         `"articles":[{"article_id":"${String(world.articleId)}","title":"Vale and Brook trade words",` +
         '"excerpt":"The two players answered each other after practice.","outlet":"Courtside Daily",' +
         '"published_at":"2026-11-20T10:00:00-05:00","published_precision":"exact","players":[' +
