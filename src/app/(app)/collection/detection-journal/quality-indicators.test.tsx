@@ -1,10 +1,13 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { toIsoDate } from '@/lib/time';
+
 import { QualityIndicators } from './quality-indicators';
 
 import type { PeriodIndicators } from './queries';
 import type { ModelIndicators } from '@/lib/detection';
+import type { DatePeriod } from '@/lib/time';
 
 // Two models, as their writers store a provider and a model identifier (A-8).
 const ALPHA = 'Workers AI/@cf/invented/model-small';
@@ -47,6 +50,10 @@ const INDICATORS: PeriodIndicators = {
   ],
 };
 
+const NO_DAY: DatePeriod = { from: null, to: null };
+const CHOSEN_DAY = toIsoDate('2026-11-17');
+const CHOSEN: DatePeriod = { from: CHOSEN_DAY, to: CHOSEN_DAY };
+
 /** The label of a term: the words of its glossary term, without the definition it opens, or its text. */
 function labelOf(term: HTMLElement): string {
   return term.firstElementChild?.textContent ?? term.textContent;
@@ -70,7 +77,7 @@ function bandRows(): readonly (readonly string[])[] {
 
 describe('QualityIndicators', () => {
   it('[DET-56] [IHM-56] says to choose both days of a period until they are chosen, and shows no indicator', () => {
-    render(<QualityIndicators indicators={null} />);
+    render(<QualityIndicators indicators={null} period={NO_DAY} />);
 
     expect(screen.getByRole('heading', { level: 2, name: 'Quality indicators' })).toBeVisible();
     expect(screen.getByRole('heading', { level: 3, name: 'No period chosen' })).toBeVisible();
@@ -82,8 +89,37 @@ describe('QualityIndicators', () => {
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
   });
 
+  it.each([
+    {
+      missing: 'the last day',
+      chosen: 'the first',
+      period: { from: CHOSEN_DAY, to: null },
+      title: 'No last day chosen',
+      reason:
+        'Choose the last day of the period as well to see the quality indicators of the detection.',
+    },
+    {
+      missing: 'the first day',
+      chosen: 'the last',
+      period: { from: null, to: CHOSEN_DAY },
+      title: 'No first day chosen',
+      reason:
+        'Choose the first day of the period as well to see the quality indicators of the detection.',
+    },
+  ])(
+    '[DET-56] [IHM-56] asks for $missing when $chosen alone is chosen',
+    ({ period, title, reason }) => {
+      render(<QualityIndicators indicators={null} period={period} />);
+
+      expect(screen.getByRole('heading', { level: 3, name: title })).toBeVisible();
+      expect(screen.getByText(reason)).toBeVisible();
+      expect(screen.queryByText('No period chosen')).not.toBeInTheDocument();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    },
+  );
+
   it('[DET-56] [CA-DET-33] shows each model under its stored identifier, whole, with its events detected, dismissed by reason before and after tip-off, corrected, rescued and its proposals, the owner’s own classifications last', () => {
-    render(<QualityIndicators indicators={INDICATORS} />);
+    render(<QualityIndicators indicators={INDICATORS} period={CHOSEN} />);
 
     expect(
       screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent),
@@ -120,14 +156,14 @@ describe('QualityIndicators', () => {
   });
 
   it('[IHM-15] opens the definitions of the detected events and of the dismissal from their first labels only', () => {
-    render(<QualityIndicators indicators={INDICATORS} />);
+    render(<QualityIndicators indicators={INDICATORS} period={CHOSEN} />);
 
     expect(screen.getAllByRole('button', { name: 'Detected events' })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: 'Dismissals' })).toHaveLength(1);
   });
 
   it('[DET-25] [CL-DET-24] [CL-DET-07] shows the dismissal rate of each band holding an event with its counts, then the user-origin row, and labels the detection confidence the model’s self-assessment', () => {
-    render(<QualityIndicators indicators={INDICATORS} />);
+    render(<QualityIndicators indicators={INDICATORS} period={CHOSEN} />);
 
     expect(bandRows()).toStrictEqual([
       ['Band', 'Origin', 'Dismissal rate'],
@@ -141,7 +177,7 @@ describe('QualityIndicators', () => {
   });
 
   it('[DET-56] [DET-25] [IHM-56] says why a period without indicators and without bands shows none', () => {
-    render(<QualityIndicators indicators={{ models: [], bands: [] }} />);
+    render(<QualityIndicators indicators={{ models: [], bands: [] }} period={CHOSEN} />);
 
     expect(screen.getByRole('heading', { level: 3, name: 'No indicator to show' })).toBeVisible();
     expect(

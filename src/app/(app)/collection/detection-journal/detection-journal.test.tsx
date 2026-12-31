@@ -150,6 +150,44 @@ describe('DetectionJournal', () => {
     ).toBeVisible();
   });
 
+  it.each([
+    ['without a day', {}, '/collection/detection-journal?from=&to=&page=1'],
+    [
+      'in a period, which its link keeps',
+      { from: '2026-11-17', to: '2026-11-17' },
+      '/collection/detection-journal?from=2026-11-17&to=2026-11-17&page=1',
+    ],
+  ])('[IHM-18] [IHM-56] says that a page past the last one has no run, %s', (_name, days, href) => {
+    render(<DetectionJournal screen={screenOf({ ...days, page: '9' }, { entries: [] })} />);
+
+    expect(screen.getByRole('heading', { level: 2, name: 'This page has no run' })).toBeVisible();
+    expect(screen.getByText('The list of runs ends before this page.')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to the first page' })).toHaveAttribute(
+      'href',
+      href,
+    );
+    expect(screen.queryByText(/Detection has not run yet/u)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No run started in this period/u)).not.toBeInTheDocument();
+  });
+
+  it('[IHM-56] offers no link to the first page on the first page of an empty journal', () => {
+    render(<DetectionJournal screen={screenOf({}, { entries: [] })} />);
+
+    expect(screen.queryByRole('link', { name: 'Go to the first page' })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['its first day alone', { from: '2026-11-17' }, 'No last day chosen'],
+    ['a refused period', { from: 'soon' }, 'No period chosen'],
+  ])(
+    '[DET-56] [IHM-56] tells the indicators the period that applies, with %s',
+    (_period, params, title) => {
+      render(<DetectionJournal screen={screenOf(params)} />);
+
+      expect(screen.getByRole('heading', { level: 3, name: title })).toBeVisible();
+    },
+  );
+
   it('[IHM-18] moves to the next page with the period, from the first one', () => {
     render(<DetectionJournal screen={screenOf({ from: '2026-11-17' }, { hasNextPage: true })} />);
 

@@ -5,6 +5,7 @@ import { formatCount, formatShare, sentence, valueLabel } from '@/lib/wording';
 
 import type { PeriodIndicators } from './queries';
 import type { BandDismissals, ModelIndicators } from '@/lib/detection';
+import type { DatePeriod } from '@/lib/time';
 import type { TableRow } from '@/lib/ui';
 import type { ReactNode } from 'react';
 
@@ -155,14 +156,32 @@ function BandBlock({ bands }: Readonly<{ bands: readonly BandDismissals[] }>): R
 }
 
 /**
+ * Why no indicator is computed yet: the day of the period that is missing when one alone
+ * applies, else that no period is chosen (DET-56, IHM-56).
+ */
+function MissingPeriod({ period }: Readonly<{ period: DatePeriod }>): ReactNode {
+  let title = sentence('detection.noPeriodChosen');
+  let reason = sentence('detection.indicatorsNeedPeriod');
+  if (period.from !== null && period.to === null) {
+    title = sentence('detection.noLastDayChosen');
+    reason = sentence('detection.indicatorsNeedLastDay');
+  } else if (period.from === null && period.to !== null) {
+    title = sentence('detection.noFirstDayChosen');
+    reason = sentence('detection.indicatorsNeedFirstDay');
+  }
+  return <EmptyState title={title} reason={reason} headingLevel="h3" />;
+}
+
+/**
  * The quality indicators of the period the owner chose (DET-56, DET-25, CA-DET-33): one
  * block per model, the owner's own classifications last, then the dismissal rate by band;
- * until both days of the period are chosen, an empty state that says to choose them
- * (IHM-56).
+ * until both days of the period are chosen, an empty state that says which to choose
+ * (IHM-56). `period` is the period that applies.
  */
 export function QualityIndicators({
   indicators,
-}: Readonly<{ indicators: PeriodIndicators | null }>): ReactNode {
+  period,
+}: Readonly<{ indicators: PeriodIndicators | null; period: DatePeriod }>): ReactNode {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-4">
@@ -170,11 +189,7 @@ export function QualityIndicators({
         {sentence('detection.qualityIndicators')}
       </h2>
       {indicators === null ? (
-        <EmptyState
-          title={sentence('detection.noPeriodChosen')}
-          reason={sentence('detection.indicatorsNeedPeriod')}
-          headingLevel="h3"
-        />
+        <MissingPeriod period={period} />
       ) : (
         <>
           {indicators.models.length === 0 ? (
