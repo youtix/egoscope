@@ -210,10 +210,10 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
       ['Type', 'Media storm'],
       ['Expected game', 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US'],
       ['Time remaining', 'in 3 h 20'],
-      ['Verdict', 'possible, increase'],
-      ['Profile confidence', 'Medium'],
     ]);
-    expect(first).toHaveTextContent('7 valid cases');
+    expect(first).toHaveTextContent(
+      'Verdictpossible, increaseProfile confidenceMedium7 valid cases',
+    );
     expect([
       factOf(second, 'Player'),
       factOf(second, 'Time remaining'),
@@ -274,8 +274,8 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
     const [first, second] = linesOf();
     assert.ok(first && second);
     expect(termsOf(first)).toStrictEqual(['Player', 'Type']);
-    expect(termsOf(second)).toStrictEqual(['Verdict']);
-    expect(screen.getAllByRole('button')).toHaveLength(3);
+    expect(termsOf(second)).toStrictEqual(['Verdict', 'Profile confidence']);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
   });
 
   it('[IHM-19] reads with as many statements for four lines as for one', async () => {
