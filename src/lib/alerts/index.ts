@@ -26,9 +26,14 @@ export type {
 export { addEvent } from './produce';
 export type { SheetJoining } from './produce-sheet';
 export type { SnapshotDetail } from './snapshot-detail';
-// produce-pass.ts, produce-import.ts: produceForPass, produceAfterImport
+// produce-pass.ts: produceForPass
+export { produceForPass } from './produce-pass';
+// produce-import.ts: produceAfterImport
 // complete-values.ts: completeProfileValues
-// update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
+// update-context.ts: addSource, onContextCorrected
+export { addSource, onContextCorrected } from './update-context';
+// update.ts: onExpectedGameChanged, refreshExpectedGames
+// update-status.ts, update-profile-marks.ts: onEventDismissed, onEventReinstated, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
 // close.ts: recordOutcomeChange, close
 export { close } from './close';
@@ -49,4 +54,10 @@ export type { AlertSheetDetail, SheetSection, SheetUpdate } from './sheet-detail
 export type { SheetEventBlock, SheetOutcome } from './sheet-events';
 export type { RelatedSheet, SubjectNotice } from './sheet-context';
 export type { ExpectedGameEntry, SheetSnapshot } from './sheet-values';
-// erase.ts: eraseEventData, erasePlayerData, erasedWith
+// erase-plan.ts: erasedWith
+export { erasedWith } from './erase-plan';
+export type { ErasedWith } from './erase-plan';
+// erase-plan-rows.ts: lockConcernedSheets
+export { lockConcernedSheets } from './erase-plan-rows';
+// erase-preview.ts: previewErasure
+// erase.ts: eraseEventData, erasePlayerData

@@ -7,17 +7,19 @@ import 'server-only';
 
 import { and, eq, sql } from 'drizzle-orm';
 
-import { events, eventTypes, typeSheetVersions } from '@/lib/db';
+import { eventTypes, typeSheetVersions } from '@/lib/db';
 import { clearTypeLink, reassignType, restampSheetVersion } from '@/lib/events';
 import { record } from '@/lib/journal';
-import { changedElsewhere, err, ok } from '@/lib/result';
+import { err, ok } from '@/lib/result';
 import { requestRecalculation } from '@/lib/sensitivity';
 
 import { resolveTypeId } from './queries';
+import { reviewable } from './reviewable-event';
 
-import type { NoLongerExists, Transaction } from '@/lib/db';
+import type { ReviewableRefusal } from './reviewable-event';
+import type { Transaction } from '@/lib/db';
 import type { EventRow, TypeNotValidated } from '@/lib/events';
-import type { ChangedElsewhere, Result } from '@/lib/result';
+import type { Result } from '@/lib/result';
 
 /** The owner's choice for an event to requalify, in the glossary's values (TAX-25, CL-TAX-07). */
 export type RequalificationChoice =
@@ -53,18 +55,12 @@ export type ReviewOutcome = EventSettled | EventToErase;
 
 /** Why a review choice is refused. */
 export type ReviewRefusal =
-  | NoLongerExists
-  | ChangedElsewhere<EventRow>
-  | Readonly<{ kind: 'not_marked' }>
+  | ReviewableRefusal
   | Readonly<{ kind: 'own_type' }>
   | Readonly<{ kind: 'calendar_derived_type' }>
   | Readonly<{ kind: 'not_among_split_types' }>
   | TypeNotValidated;
 
-type LinkMark = NonNullable<EventRow['typeLinkMark']>;
-
-const NO_LONGER_EXISTS: ReviewRefusal = { kind: 'no_longer_exists' };
-const NOT_MARKED: ReviewRefusal = { kind: 'not_marked' };
 const OWN_TYPE: ReviewRefusal = { kind: 'own_type' };
 const CALENDAR_DERIVED_TYPE: ReviewRefusal = { kind: 'calendar_derived_type' };
 const NOT_AMONG_SPLIT_TYPES: ReviewRefusal = { kind: 'not_among_split_types' };
@@ -82,22 +78,6 @@ const INCREMENTS = {
 } as const;
 
 type VersionCount = keyof typeof INCREMENTS;
-
-/** The event `eventId`, locked for the choice, if it still holds `mark` at `expectedVersion`. */
-async function reviewable(
-  tx: Transaction,
-  eventId: number,
-  { expectedVersion, mark }: Readonly<{ expectedVersion: number; mark: LinkMark }>,
-): Promise<Result<EventRow, ReviewRefusal>> {
-  const [event] = await tx.select().from(events).where(eq(events.id, eventId)).for('update');
-  if (event === undefined) {
-    return err(NO_LONGER_EXISTS);
-  }
-  if (event.rowVersion !== expectedVersion) {
-    return err(changedElsewhere(event));
-  }
-  return event.typeLinkMark === mark ? ok(event) : err(NOT_MARKED);
-}
 
 /**
  * Adds one to `count` on the current version of `eventTypeId`: the new version for a

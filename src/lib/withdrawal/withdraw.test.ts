@@ -22,7 +22,12 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { deleteSentMessagesWith, withdrawEvent, withdrawWith } from './withdraw';
+import {
+  deleteSentMessagesWith,
+  eraseEventWithScope,
+  withdrawEvent,
+  withdrawWith,
+} from './withdraw';
 
 import type { EventEraser, UnreadSentMessage } from './erase-scope';
 import type {
@@ -40,6 +45,11 @@ const MINUTE_MS = 60_000;
 const NOTHING_DELETED: DeletionOutcome = { deletedCount: 0, refused: [], unreachable: [] };
 const UNREAD: UnreadSentMessage = { kind: 'unread_sent_message' };
 const NO_LISTS: WithdrawalLists = { eventErasers: [], telegramDeletions: [] };
+// A statement that locks rows or writes some, whatever it reads.
+const LOCK_OR_WRITE = / for (?:no key )?update$|^(?:insert|update|delete) /u;
+const PLAYER_LOCK =
+  'select "id" from "followed_players" where "followed_players"."id" = $1 for no key update';
+const EVENT_LOCK = 'select "player_id" from "events" where "events"."id" = $1 for update';
 // What the database holds before a withdrawal of the event, and after it.
 const UNTOUCHED = { left: 1, fingerprints: 0, counter: 0, jobs: 0, entries: 0 };
 const WITHDRAWN = { left: 0, fingerprints: 1, counter: 1, jobs: 1, entries: 1 };
@@ -77,6 +87,19 @@ async function historicalEvent(db: Database): Promise<EventRow> {
   const request = await insertRequest(db, { playerId: player.id });
   const imported = await insertImport(db, { request });
   return insertHistoricalEvent(db, { playerId: player.id, originImportId: imported.id });
+}
+
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/** Notes every statement that `session` sends from now on, as its query logger receives it. */
+function recordStatements(session: Transaction, statements: Statement[]): void {
+  Object.assign(session._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
 }
 
 /** `value`, given after a turn of the event loop, as an asynchronous step gives it. */
@@ -342,5 +365,51 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       deleted: { sentMessageIds: [11, 12], outcome: { ...NOTHING_DELETED, deletedCount: 2 } },
       state: UNTOUCHED,
     });
+  });
+
+  // eraseWithdrawn, in withdraw.ts.
+  it('locks the row of the event’s player, and of no other player, before the event’s row and before every write', async () => {
+    const db = await database();
+    const event = await historicalEvent(db);
+    await insertPlayer(db, { source: 'p02' });
+    const statements: Statement[] = [];
+    const transaction = db.transaction.bind(db);
+    vi.spyOn(db, 'transaction').mockImplementationOnce(async (callback, config) =>
+      transaction(async (tx) => {
+        recordStatements(tx, statements);
+        return callback(tx);
+      }, config),
+    );
+
+    await expect(withdrawWith(db, event.id, NO_LISTS)).resolves.toStrictEqual(ok(NOTHING_DELETED));
+
+    const locksAndWrites = statements.filter(({ query }) => LOCK_OR_WRITE.test(query));
+    expect(locksAndWrites.slice(0, 2)).toStrictEqual([
+      { query: PLAYER_LOCK, params: [event.playerId] },
+      { query: EVENT_LOCK, params: [event.id] },
+    ]);
+    expect(locksAndWrites.filter(({ query }) => query.includes('"followed_players"'))).toHaveLength(
+      1,
+    );
+  });
+
+  it('leaves the lock of the player to the caller of the erasure in its own transaction, whose first statement locks the event', async () => {
+    const db = await database();
+    const event = await historicalEvent(db);
+    const statements: Statement[] = [];
+
+    const erased = await db.transaction(async (tx) => {
+      recordStatements(tx, statements);
+      return eraseEventWithScope(tx, event.id, { kind: 'split_erasure', sentMessageIds: [] });
+    });
+
+    expect(erased).toStrictEqual(ok(undefined));
+    expect(statements[0]?.query).toMatch(
+      /^select "id", "player_id", .* from "events" where "events"\."id" = \$1 for update$/u,
+    );
+    expect(statements[0]?.params).toStrictEqual([event.id]);
+    expect(
+      statements.filter(({ query }) => / from "followed_players" .* for /u.test(query)),
+    ).toStrictEqual([]);
   });
 });

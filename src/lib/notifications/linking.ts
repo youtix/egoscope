@@ -5,7 +5,7 @@
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
-import { and, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 
 import { notificationMessages, telegramLinkCodes, telegramLinks } from '@/lib/db';
 import { readServerEnv } from '@/lib/env';
@@ -334,31 +334,34 @@ export async function confirmChatLink(
 
 /**
  * Discards for `reason` every message not yet sent, to send, deferred or failed, that `which`
- * selects, all of them without it (TEL-26, CL-TEL-20), journaling each one to send or deferred
- * that has a category (notifications domain model §2.2). Exported for the module only.
+ * selects, all of them without it (TEL-26, CL-TEL-20): locks them FOR UPDATE in ascending id,
+ * changes them, then journals in that order each one that was to send or deferred and has a
+ * category (notifications domain model §2.2). Exported for the module only.
  */
 export async function discardUnsent(
   tx: Transaction,
   reason: NonNullable<NotificationMessageRow['discardReason']>,
   which?: SQL,
 ): Promise<void> {
+  const { id, kind, status } = notificationMessages;
+  const held = await tx
+    .select({ id, kind, status })
+    .from(notificationMessages)
+    .where(and(inArray(status, ['to_send', 'deferred', 'failed']), which))
+    .orderBy(asc(id))
+    .for('update');
+  if (held.length === 0) {
+    return;
+  }
+  const ids = held.map((message) => message.id);
   const discarded = { status: 'discarded', discardReason: reason } as const;
-  const { id: messageId, kind: messageKind, status } = notificationMessages;
-  await tx
-    .update(notificationMessages)
-    .set(discarded)
-    .where(and(eq(status, 'failed'), which));
-  const pending = await tx
-    .update(notificationMessages)
-    .set(discarded)
-    .where(and(inArray(status, ['to_send', 'deferred']), which))
-    .returning({ id: messageId, kind: messageKind });
-  for (const { id, kind } of pending) {
-    const category = categoryOf(kind);
-    if (category === undefined) {
+  await tx.update(notificationMessages).set(discarded).where(inArray(id, ids));
+  for (const message of held) {
+    const category = categoryOf(message.kind);
+    if (category === undefined || message.status === 'failed') {
       continue;
     }
-    const entry = { notificationMessageId: id, params: { category } };
+    const entry = { notificationMessageId: message.id, params: { category } };
     await record(tx, { messageKey: 'telegram_message_discarded', ...entry });
   }
 }

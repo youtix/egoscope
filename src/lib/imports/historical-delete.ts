@@ -4,6 +4,7 @@ import 'server-only';
 
 import { deleteHistorical as deleteHistoricalEvent } from '@/lib/events';
 import { record } from '@/lib/journal';
+import { lockPlayerOfEvent } from '@/lib/players';
 import { eraseEventData } from '@/lib/sensitivity';
 
 import { recalculate } from './historical-edit';
@@ -20,13 +21,15 @@ import type { Result } from '@/lib/result';
  * the trace of the deletion date, the reason, the type and the public date. The case that
  * the deletion empties goes with it, and a case that keeps other events stays as it was
  * (IMP-33, CL-VUE-03); the import's trace stays (IMP-31). A deletion is journaled and
- * recalculates the player's profiles of its type (IMP-33, CL-SEN-17).
+ * recalculates the player's profiles of its type (IMP-33, CL-SEN-17). It locks the
+ * player's row before the event's, then the case's.
  */
 export async function deleteHistorical(
   tx: Transaction,
   eventId: number,
   deletion: HistoricalDeletion,
 ): Promise<Result<ErasedEvent, DeletionRefusal>> {
+  await lockPlayerOfEvent(tx, eventId);
   const deleted = await deleteHistoricalEvent(tx, eventId, deletion);
   if (deleted.ok) {
     await eraseEventData(tx, deleted.value.caseId, 'manual_deletion');

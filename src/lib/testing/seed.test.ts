@@ -327,6 +327,7 @@ describe('applySeed', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'own-remappable-player',
       'own-request-to-do',
       'own-request-to-edit',
+      'own-type-occurrences',
       'own-type-to-edit',
       'own-type-to-modify',
       'own-type-to-reject',

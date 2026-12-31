@@ -10,11 +10,13 @@ import {
   setOwnerParam,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { previewWithdrawal } from '@/lib/withdrawal';
 
 import { WithdrawBlock } from './withdraw-block';
 import { WithdrawView } from './withdraw-view';
 
 import type { Database, getDb } from '@/lib/db';
+import type * as Withdrawal from '@/lib/withdrawal';
 
 // The database that `getDb()` gives the block, each test serving one of its own, and the
 // server's log.
@@ -28,6 +30,11 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
 }));
 vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
+// The real preview, to whose answer one test adds the lines of Lot 2.
+vi.mock(import('@/lib/withdrawal'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, previewWithdrawal: vi.fn(original.previewWithdrawal) };
+});
 
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const INSTANCE = '4b7d02e9c1';
@@ -100,6 +107,35 @@ describe('WithdrawBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       `The import draft in progress for Corwin Tallis ${INSTANCE} will be discarded. A device keeps its copy of that draft until it next connects, and at most until the draft expires.`,
       'Until Fri 15 Jan 2027, detection will not recreate it and a later import will flag it; after that, collection or a later backtest can bring it back, to decline or withdraw again.',
     ]);
+  });
+
+  it('[DSN-27] [DSN-28] [CA-DSN-11] shows the lines that the preview gives', async () => {
+    const { historicalId } = await seeded();
+    const original = await vi.importActual<typeof Withdrawal>('@/lib/withdrawal');
+    vi.mocked(previewWithdrawal).mockImplementationOnce(async (db, eventId) => {
+      const preview = await original.previewWithdrawal(db, eventId);
+      return (
+        preview && {
+          ...preview,
+          lines: [
+            ...preview.lines,
+            { kind: 'messages', sentCount: 2 },
+            { kind: 'alertSheets', erasedCount: 1, keptCount: 0 },
+            { kind: 'articles', erasedCount: 0, keptCount: 5 },
+          ],
+        }
+      );
+    });
+
+    await show(historicalId);
+
+    expect(limits()[0]).toBe(
+      '2 messages already sent mention this event. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete.',
+    );
+    expect(
+      screen.getByText('1 sheet erased whole, with its entry in the alert history.'),
+    ).toBeVisible();
+    expect(screen.getByText('5 articles kept for another event.')).toBeVisible();
   });
 
   it('[DSN-28] [CL-DSN-09] links the calendar-derived event to its own case, and counts the horizon from the day of the owner’s zone', async () => {

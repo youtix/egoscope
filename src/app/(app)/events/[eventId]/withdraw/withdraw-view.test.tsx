@@ -33,7 +33,19 @@ const HISTORICAL: EventWithdrawalProps = {
   heldCase: { isRebuilt: false, path: CASE_PATH },
   importDraftOf: null,
   horizon: { length: '56 days', end: 'Fri 15 Jan 2027' },
+  lines: [],
 };
+// A line of each Lot 2 area, as the preview of a withdrawal gives them.
+const LOT2: EventWithdrawalProps = {
+  ...HISTORICAL,
+  lines: [
+    { kind: 'messages', sentCount: 3 },
+    { kind: 'alertSheets', erasedCount: 1, keptCount: 2 },
+    { kind: 'articles', erasedCount: 4, keptCount: 1 },
+  ],
+};
+const MESSAGES =
+  '3 messages already sent mention this event. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete.';
 const CALENDAR: EventWithdrawalProps = {
   ...HISTORICAL,
   event: { description: 'Corwin Tallis plays on his birthday.', origin: 'calendar' },
@@ -218,6 +230,42 @@ describe('what the owner reads before a withdrawal', () => {
       'Context',
       'Correction history',
     ]);
+  });
+
+  it('[DSN-27] [DSN-28] [CL-DSN-23] adds in Lot 2 the alert sheets and the articles, erased and kept, as numbers after the case', () => {
+    shown(LOT2);
+
+    expect(disappearing()).toStrictEqual([
+      ['Event', DESCRIPTION],
+      ['Sources', 'Every source recorded for the event, with its link.'],
+      ['Context', 'Every indication recorded about a return from injury or the game stakes.'],
+      ['Case', 'Erased with the event: it holds no other.'],
+      [
+        'Alert sheet',
+        '1 sheet erased whole, with its entry in the alert history. 2 sheets kept for another event, without the parts about what is erased.',
+      ],
+      ['Article', '4 articles erased. 1 article kept for another event.'],
+      ['Correction history', 'Every correction made to the event.'],
+      ['Import history', 'Every mention of the event, counts included.'],
+    ]);
+  });
+
+  it('[CA-DSN-11] [CL-DSN-19] [CL-TEL-09] recalls that the game that followed never counts, then lists the messages already sent first, the backups, the exports, the offline devices and the return, and passes axe', async () => {
+    const { container } = shown(LOT2);
+
+    expect(
+      screen.getByText(
+        'A withdrawal answers a sensitivity reason and never depends on the game that followed.',
+      ),
+    ).toBeVisible();
+    expect(limits()).toStrictEqual([MESSAGES, BACKUPS, EXPORTS, DEVICES, RETURN]);
+    expect(await violations(container)).toStrictEqual([]);
+  });
+
+  it('[CL-DSN-19] states no limit of messages when none was sent', () => {
+    shown({ ...HISTORICAL, lines: [{ kind: 'messages', sentCount: 0 }] });
+
+    expect(limits()).toStrictEqual([BACKUPS, EXPORTS, DEVICES, RETURN]);
   });
 
   it('[IHM-15] [CL-IHM-26] opens the definition of a glossary term from its first label', () => {

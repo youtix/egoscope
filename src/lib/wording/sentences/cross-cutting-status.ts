@@ -40,6 +40,15 @@ export const crossCuttingStatusSentences = {
   statusDownloadCases: 'Download the cases',
   statusDownloadProfiles: 'Download the profiles',
 
+  // The status screen while Lot 2 is active, the classification queue: when it is planned to
+  // resume, why it is empty and the way to its screen (DET-11, TRV-46, IHM-56). Its title and
+  // its two numbers are `interface.classificationQueue` and `collection.hubQueue`
+  classificationPlannedResumption: 'Planned resumption',
+  statusClassificationEmpty: 'No article waiting for classification',
+  statusClassificationEmptyReason:
+    'The collection puts an article here when it may name a followed player, and the article waits until the model has classified it.',
+  statusOpenClassificationQueue: 'Open the classification queue',
+
   // The status screen, its last restore: the file, what the restore loaded and applied again,
   // its consistency, its warnings, and what shows one when none is on record (TRV-53,
   // CL-TRV-06). The number of players restored takes the label of the followed players,

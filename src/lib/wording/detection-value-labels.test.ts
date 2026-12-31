@@ -18,6 +18,7 @@ describe('the value labels of news collection and event detection', () => {
       'PartRecognition',
       'FactOutcome',
       'EventMark',
+      'Language',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -107,5 +108,13 @@ describe('the value labels of news collection and event detection', () => {
       ['description_to_review', 'Description to review'],
     ]);
     expect(valueLabel('EventMark', 'detected_after_tip_off')).toBe('Detected after tip-off');
+  });
+
+  it('[COL-05] [COL-17] labels the two languages of a press source as glossary section 4.1 does', () => {
+    expect(VALUE_LABELS.Language).toStrictEqual([
+      ['en', 'English'],
+      ['fr', 'French'],
+    ]);
+    expect(valueLabel('Language', 'fr')).toBe('French');
   });
 });

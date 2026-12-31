@@ -17,6 +17,7 @@ import {
   DATABASE_TEST_TIMEOUT_MS,
   insertCalendarType,
   insertDetectedEvent,
+  insertEventSource,
   insertEventType,
   insertHistoricalEvent,
   insertImport,
@@ -27,7 +28,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import type { Database } from '@/lib/db';
+import type { Database, Transaction } from '@/lib/db';
 import type { EventRow } from '@/lib/testing';
 
 const PROCESS_FAKE = Symbol.for('egoscope.runtime-cache.process-fake');
@@ -36,6 +37,11 @@ const LATER = toEpochMs(AT + 3_600_000);
 const PLAN = { computedAt: AT, entries: [{ task: 'purge', dueAt: LATER }], probes: [] } as const;
 const MINUTE_MS = 60_000;
 const CAUSE = 'event_corrected_or_removed';
+
+const PLAYER_LOCK =
+  'select "id" from "followed_players" where "followed_players"."id" = $1 for no key update';
+const PLAYER_OF_EVENT = 'select "player_id" from "events" where "events"."id" = $1';
+const EVENT_LOCK = `${PLAYER_OF_EVENT} for update`;
 
 /** The instant `minutes` after the test's fixed instant, as a column holds it. */
 const at = (minutes: number): Date => new Date(AT + minutes * MINUTE_MS);
@@ -50,13 +56,41 @@ function jobOf(playerId: string) {
   };
 }
 
-/** The deletion module and the wake plan, over a fresh fake of the runtime cache. */
+type Statement = Readonly<{ query: string; params: readonly unknown[] }>;
+
+/** Notes every statement that `session` sends from now on, as its query logger receives it. */
+function recordStatements(session: Transaction, statements: Statement[]): void {
+  Object.assign(session._.session, {
+    logger: {
+      logQuery: (query: string, params: readonly unknown[]) => {
+        statements.push({ query, params });
+      },
+    },
+  });
+}
+
+const LOCK = / from "(\w+)" .* (for (?:no key )?update)$/u;
+const WRITE = /^(insert|update|delete) (?:into |from )?"(\w+)"/u;
+
+/**
+ * The locks and the writes among `statements`, in order, each as its table and what it does:
+ * `cases for update`, `insert tally_exits`.
+ */
+function locksAndWrites(statements: readonly Statement[]): readonly string[] {
+  return statements.flatMap(({ query }) => {
+    const step = LOCK.exec(query) ?? WRITE.exec(query);
+    return step === null ? [] : step.slice(1).join(' ');
+  });
+}
+
+/** The deletion and correction modules and the wake plan, over a fresh fake of the runtime cache. */
 async function load() {
   vi.resetModules();
   vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
   vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_historical_delete');
   return {
     deletion: await import('./historical-delete'),
+    edit: await import('./historical-edit'),
     wakePlan: await import('@/lib/wake-plan'),
   };
 }
@@ -205,6 +239,31 @@ describe(
           .orderBy(asc(caseReviewFlags.id)),
       };
     }
+
+    /** What `work` answers in one transaction, and the statements that it sends there. */
+    async function recorded<T>(work: (tx: Transaction) => Promise<T>) {
+      const statements: Statement[] = [];
+      const answer = await db.transaction(async (tx) => {
+        recordStatements(tx, statements);
+        return work(tx);
+      });
+      return { answer, statements };
+    }
+
+    /** Deletes `event` as a duplicate, from a page that showed `expectedVersion`. */
+    const deleting = (event: EventRow, expectedVersion: number) => async (tx: Transaction) =>
+      loaded.deletion.deleteHistorical(tx, event.id, {
+        reason: 'duplicate',
+        detail: null,
+        expectedVersion,
+      });
+
+    /** Moves `event` to the next day, from a page that showed `expectedVersion`. */
+    const correcting = (event: EventRow, expectedVersion: number) => async (tx: Transaction) =>
+      loaded.edit.correctHistorical(tx, event.id, {
+        publicDate: { on: '2024-11-21', time: null, timeZone: null },
+        expectedVersion,
+      });
 
     it('[IMP-33] deletes for a closed reason, keeping the date, reason, type and public date, then journals and recalculates', async () => {
       const outcome = await remove(historical);
@@ -361,6 +420,72 @@ describe(
         })
         .from(importEventOutcomes);
       expect(outcomes).toStrictEqual([{ importId, outcome: 'added', playerEventId: null }]);
+    });
+
+    describe('and the correction of one, in the order of their locks', () => {
+      it('deletes with the player’s row locked first, then the event’s, then its case’s', async () => {
+        const only = await eventIn(await caseWithTraces(), at(1));
+
+        const { answer, statements } = await recorded(deleting(only, only.rowVersion));
+
+        expect(answer.ok).toBe(true);
+        expect(locksAndWrites(statements).slice(0, 6)).toStrictEqual([
+          'followed_players for no key update',
+          'events for update',
+          'events for update',
+          'insert tally_exits',
+          'delete events',
+          'cases for update',
+        ]);
+        expect(statements).toContainEqual({ query: PLAYER_LOCK, params: [playerId] });
+        expect(statements).toContainEqual({ query: EVENT_LOCK, params: [only.id] });
+      });
+
+      it('corrects with the player’s row locked first, then the event’s, which it reads whole only then', async () => {
+        await insertEventSource(db, { playerEventId: historical.id });
+
+        const { answer, statements } = await recorded(
+          correcting(historical, historical.rowVersion),
+        );
+
+        expect(answer).toMatchObject({ ok: true, value: { changed: ['reference_date'] } });
+        expect(locksAndWrites(statements).slice(0, 3)).toStrictEqual([
+          'followed_players for no key update',
+          'events for update',
+          'update events',
+        ]);
+        expect(statements).toContainEqual({ query: PLAYER_LOCK, params: [playerId] });
+        const held = statements.findIndex(({ query }) => query === 'release savepoint sp1');
+        expect(
+          statements.slice(0, held).filter(({ query }) => query.includes(' from "events"')),
+        ).toStrictEqual([
+          { query: PLAYER_OF_EVENT, params: [historical.id] },
+          { query: EVENT_LOCK, params: [historical.id] },
+        ]);
+      });
+
+      it.each([
+        ['deletion', deleting],
+        ['correction', correcting],
+      ] as const)(
+        '[CL-IHM-18] refuses a stale %s with the event as it stands, writing nothing',
+        async (_name, operation) => {
+          await insertEventSource(db, { playerEventId: historical.id });
+
+          const { answer, statements } = await recorded<unknown>(
+            operation(historical, historical.rowVersion + 1),
+          );
+
+          expect(answer).toStrictEqual({
+            ok: false,
+            error: { kind: 'changed_elsewhere', current: historical },
+          });
+          expect(
+            locksAndWrites(statements).filter((step) => !step.includes(' for ')),
+          ).toStrictEqual([]);
+          await expectUnchanged(historical);
+        },
+      );
     });
   },
 );
