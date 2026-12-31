@@ -167,7 +167,7 @@ const inboxOf = (id: number) =>
 /**
  * Every control of the Lot 2 fakes in `/api/test/fakes`, by its name, `<fake>.<control>`
  * (TRV-16, TRV-17, TRV-18): the press feeds served per address, changed between two reads
- * or failing; the answers of each provider of the language model per article, its
+ * or failing; the answers of each provider of the language model per article id or title, its
  * refusals for quota before the declared limit, its minute and day limits, its slow
  * answers and its fallback; and Telegram's updates from a chat, the messages a chat
  * holds, its temporary and permanent failures, its refused deletions and its webhook.

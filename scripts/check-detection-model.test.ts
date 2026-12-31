@@ -81,8 +81,17 @@ const CRITICISM = 'criticism: Owls coach says Malcove is overrated';
 const PAIR = 'criticism-then-40-points: Malcove scores 40 after Owls coach calls him overrated';
 const TEAM = 'team-criticism: Owls coach calls the Comets the softest team in the league';
 const RECAP = "game-recap: Quillam's late three lifts the Comets past the Owls";
-const ALL_FAILED =
-  '✖ check-detection-model: 4 of 4 sample articles were not classified as expected: criticism, criticism-then-40-points, team-criticism, game-recap.';
+const TWO_FAILED =
+  '✖ check-detection-model: 2 of 4 sample articles were not classified as expected: criticism, criticism-then-40-points.';
+
+/** The lines of an article that a fake provider answers with no fact where one is expected. */
+const missedFact = (header: string) => [
+  header,
+  '  answered by workersAi, model fake-workers-ai',
+  '  player-a expected: public-humiliation (new_fact)',
+  '  player-a obtained: no fact',
+  '  ✖ not as expected',
+];
 
 describe('the check of the detection model', () => {
   it('[CA-DET-11] passes when the model classifies each sample article as expected, the 40-point game changing nothing', async () => {
@@ -228,9 +237,12 @@ describe('the check of the detection model', () => {
     );
   });
 
-  it('fails and names every article when the fake chain of the port gives no usable answer, after an attempt on each provider', async () => {
+  it('fails and names an article that the fake chain of the port breaks, after an attempt on each provider', async () => {
     const fake = createFakeLanguageModel();
     fake.setFallback(true);
+    for (const provider of [fake.primary, fake.fallback]) {
+      provider.script('criticism', { kind: 'schema_breaking' });
+    }
 
     const check = await run(createChain(fake.providers()));
 
@@ -238,10 +250,33 @@ describe('the check of the detection model', () => {
     expect(articleLines(check.lines, CRITICISM, 4)).toStrictEqual([
       CRITICISM,
       '  ✖ no usable answer (attempts_exhausted)',
-      '  workersAi, model fake-workers-ai: unusable, player-a missing_key at results',
-      '  groq, model fake-groq: unusable, player-a missing_key at results',
+      '  workersAi, model fake-workers-ai: unusable, player-a unreadable_answer',
+      '  groq, model fake-groq: unusable, player-a unreadable_answer',
     ]);
-    expect(check.lines.at(-1)).toBe(ALL_FAILED);
+    expect(check.lines.at(-1)).toBe(TWO_FAILED);
+  });
+
+  it('[CA-DET-11] passes on the fake chain of the port once the two criticism articles are scripted with their facts, by title', async () => {
+    const fake = createFakeLanguageModel();
+    const fact = {
+      player: 'player-a',
+      type: 'public-humiliation',
+      confidence: 85,
+      description: 'An opposing coach publicly calls player A overrated.',
+      justification: 'A coach belittles the player by name in public.',
+      event: null,
+    };
+    for (const header of [CRITICISM, PAIR]) {
+      fake.primary.script(header.slice(header.indexOf(': ') + 2), { kind: 'facts', facts: [fact] });
+    }
+
+    const check = await run(createChain(fake.providers()));
+
+    expect(check.code).toBe(0);
+    expect(articleLines(check.lines, PAIR, 5).slice(3)).toStrictEqual([
+      '  player-a obtained: public-humiliation (new_fact)',
+      '  ✔ as expected',
+    ]);
   });
 
   it('says which provider failed when none answered an article', async () => {
@@ -343,18 +378,11 @@ describe('the command of the check', { timeout: 60_000 }, () => {
     expect(output.trim().split('\n').at(-1)).toBe(NOT_CONFIGURED);
   });
 
-  it('runs every sample article through the fake providers, and exits non-zero naming each article when no answer is usable', () => {
+  it('runs every sample article through the fake providers, and exits non-zero naming the articles that expect a fact when the fakes have no script', () => {
     const { status, output } = runCommand({ EGOSCOPE_FAKES: 'all' });
 
     expect(status).toBe(1);
-    expect(output).toContain(
-      [
-        CRITICISM,
-        '  ✖ no usable answer (attempts_exhausted)',
-        '  workersAi, model fake-workers-ai: unusable, player-a missing_key at results',
-        '  workersAi, model fake-workers-ai: unusable, player-a missing_key at results',
-      ].join('\n'),
-    );
-    expect(output.trim().split('\n').at(-1)).toBe(ALL_FAILED);
+    expect(output).toContain([...missedFact(CRITICISM), ...missedFact(PAIR)].join('\n'));
+    expect(output.trim().split('\n').at(-1)).toBe(TWO_FAILED);
   });
 });

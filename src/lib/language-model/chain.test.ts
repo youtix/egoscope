@@ -186,9 +186,10 @@ describe('createChain', () => {
       attempts: 2,
     });
 
+    const silent: unknown = JSON.parse('{"results":[{"article_id":"article-1","players":[]}]}');
     expect(result).toMatchObject({
       ok: true,
-      value: { articles: [{ article: 'article-1', facts: [], proposals: [] }] },
+      value: silent,
       answer: { provider: 'groq', model: 'fake-groq' },
     });
     expect(fakes.fallback.received()).toStrictEqual(fakes.primary.received());

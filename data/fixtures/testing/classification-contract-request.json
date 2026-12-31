@@ -1,0 +1,41 @@
+{
+  "instructionsVersion": "1.0",
+  "validatedTypes": [
+    {
+      "id": "media-storm",
+      "name": "Media storm",
+      "definition": "Wide coverage of a controversy.",
+      "inclusionCriteria": "Several outlets report it.",
+      "exclusionCriteria": "A single outlet reports it.",
+      "datingRule": "The day the coverage threshold is reached.",
+      "knownInAdvance": false,
+      "genericExample": "A player is in every headline."
+    }
+  ],
+  "doNotRepropose": [{ "id": "side-project", "name": "Side project", "definition": "A venture." }],
+  "calendarTypes": [],
+  "articles": [
+    {
+      "articleId": "article-7",
+      "title": "A forward missed practice",
+      "excerpt": null,
+      "outlet": "Courtside",
+      "publishedAt": "2026-11-26T08:00:00+00:00",
+      "players": [
+        {
+          "playerId": "player-7",
+          "names": ["Dorian Malcove"],
+          "events": [
+            {
+              "playerEventId": "event-12",
+              "eventType": "media-storm",
+              "referenceDate": "2026-11-25",
+              "description": "Questions about a missed practice."
+            }
+          ]
+        },
+        { "playerId": "player-9", "names": ["Tavi Orrel"], "events": [] }
+      ]
+    }
+  ]
+}

@@ -1,11 +1,14 @@
 // The scriptable providers of the language-model port (module map §5): each answers per
-// article what its script says, in a JSON layout of its own, and meets the limits, the
-// refusals and the slow answers that a test injects. It sends nothing anywhere.
+// article what its script says, in the format of the classification (`fake-answer.ts`), and
+// meets the limits, the refusals and the slow answers that a test injects. It sends nothing
+// anywhere.
 import { now, toEpochMs } from '@/lib/time';
 
+import { answerText } from './fake-answer';
 import { messagesOf } from './types';
 
 import type { LanguageModelError } from './errors';
+import type { ScriptedPart } from './fake-answer';
 import type {
   CallContext,
   CallMetadata,
@@ -16,25 +19,7 @@ import type {
 } from './types';
 import type { EpochMs } from '@/lib/time';
 
-/** A fact the fake reports for one player of an article, `event` naming the recent event it is attached to. */
-export type ScriptedFact = Readonly<{
-  player: string;
-  type: string;
-  confidence: number;
-  description: string;
-  justification: string;
-  event: string | null;
-}>;
-
-/**
- * What the fake answers for one article: its facts, none for an article without a fact;
- * a new type proposal; a fact without one of its fields; or output that breaks the schema.
- */
-export type ScriptedPart =
-  | Readonly<{ kind: 'facts'; facts: readonly ScriptedFact[] }>
-  | Readonly<{ kind: 'proposal'; player: string; name: string; definition: string }>
-  | Readonly<{ kind: 'missing_field'; fact: ScriptedFact; field: keyof ScriptedFact }>
-  | Readonly<{ kind: 'schema_breaking' }>;
+export type { ScriptedFact, ScriptedPart } from './fake-answer';
 
 /** How a fake provider is made: who it plays, its ceiling, its limits, and what its answers report. */
 export type FakeProviderOptions = Readonly<{
@@ -52,6 +37,7 @@ export type FakeProviderOptions = Readonly<{
 /** A fake provider, with its script and what it received. */
 export type FakeProvider = LanguageModelProvider &
   Readonly<{
+    /** Scripts the article named by its identifier, which wins, or by its title. */
     script: (article: string, part: ScriptedPart) => void;
     /** Makes the next call fail with `error`: a refusal for quota before any limit, say (TRV-06). */
     failNext: (error: LanguageModelError) => void;
@@ -78,33 +64,12 @@ const ONE_REQUEST: CallMetadata = {
   requestsResetAt: null,
   tokensResetAt: null,
 };
-const NO_FACT: ScriptedPart = { kind: 'facts', facts: [] };
 
 const tokensOf = (text: string): number => Math.ceil(text.length / CHARS_PER_TOKEN);
 
 // The start of the window of `periodMs` after the one that holds `at`, in UTC.
 const nextWindow = (at: EpochMs, periodMs: number): EpochMs =>
   toEpochMs((Math.floor(at / periodMs) + 1) * periodMs);
-
-function partText(article: string, part: ScriptedPart): string {
-  switch (part.kind) {
-    case 'facts': {
-      return JSON.stringify({ article, facts: part.facts, proposals: [] });
-    }
-    case 'proposal': {
-      const { player, name, definition } = part;
-      return JSON.stringify({ article, facts: [], proposals: [{ player, name, definition }] });
-    }
-    case 'missing_field': {
-      const { fact, field } = part;
-      const kept = Object.fromEntries(Object.entries(fact).filter(([key]) => key !== field));
-      return JSON.stringify({ article, facts: [kept], proposals: [] });
-    }
-    case 'schema_breaking': {
-      return `{"article":${JSON.stringify(article)},"facts":[`;
-    }
-  }
-}
 
 // The refusal of a call at `at` above the requests of the current minute or UTC day.
 function limitHit({ options, answeredAt }: FakeState, at: EpochMs): LanguageModelError | null {
@@ -144,8 +109,7 @@ function callOf(
 
 function answer(state: FakeState, request: ClassificationRequest, at: EpochMs): ProviderOutcome {
   state.answeredAt.push(at);
-  const parts = request.articles.map(({ id }) => partText(id, state.parts.get(id) ?? NO_FACT));
-  const raw = `{"articles":[${parts.join(',')}]}`;
+  const raw = answerText(state.parts, request.articles);
   const input = messagesOf(request).reduce((sum, { content }) => sum + tokensOf(content), 0);
   return { ok: true, value: raw, call: callOf(state, at, { input, output: tokensOf(raw) }) };
 }
@@ -167,7 +131,7 @@ const isCancelledWithin = async (ms: number, signal: AbortSignal): Promise<boole
 
 /**
  * A fake provider of the chain (module map §5, DET-12): it answers every article of a
- * request by its identifier, as scripted, and reports its tokens, its neurons when it
+ * request by its identifier or its title, as scripted, and reports its tokens, its neurons when it
  * counts them, and its refill instants when it reports them; it refuses a call above its
  * requests a minute or a day with the delay to the next window (rate_limited), meets
  * the failures and slow answers injected, and ends a call that its signal cancels at
