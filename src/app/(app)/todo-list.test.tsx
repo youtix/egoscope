@@ -1,18 +1,21 @@
 import { render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import axe from 'axe-core';
-import { eq } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { requireSession } from '@/lib/auth';
 import {
+  backtestRequestEvents,
   caseReviewFlags,
   createTestDatabase,
   followedPlayers,
+  games,
   incidents,
   mappingCandidates,
   playerIndicators,
   statsSourceMappings,
+  teamSourceRefs,
 } from '@/lib/db';
 import { refreshPendingCandidates, storeDirectory } from '@/lib/games';
 import { createFakeStatsSource } from '@/lib/stats-source';
@@ -23,19 +26,20 @@ import {
   insertHistoricalEvent,
   insertLeagueSeason,
   insertPlayer,
+  insertRequest,
   insertUnmappedPlayer,
   profiledPlayer,
   requestToDo,
   setOwnerParam,
 } from '@/lib/testing';
-import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { fixedClock, gameDay, installFakeClock, toEpochMs } from '@/lib/time';
 import { todoCount, todoList } from '@/lib/todo';
 import { definition } from '@/lib/wording';
 
 import { TodoListBlock } from './todo-list';
 
 import type { Database, getDb } from '@/lib/db';
-import type { EventReviewTodoItem } from '@/lib/todo';
+import type * as Todo from '@/lib/todo';
 
 const harness = vi.hoisted(() => ({ getDb: vi.fn<typeof getDb>() }));
 
@@ -177,6 +181,71 @@ async function everySection(db: Database) {
   return { world, waiting, unmapped, caseId: flagged?.id ?? 0 };
 }
 
+/** Makes the block read the to-do list that a build of Lot 2 gives, which reads its lot when it loads. */
+async function serveLot2List(): Promise<void> {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_LOT', '2');
+  vi.stubEnv('EGOSCOPE_FAKES', 'runtime-cache');
+  vi.stubEnv('VERCEL_DEPLOYMENT_ID', 'dpl_home');
+  const lot2 = await vi.importActual<typeof Todo>('@/lib/todo');
+  vi.mocked(todoList).mockImplementationOnce(async (db) => lot2.todoList(db));
+}
+
+/**
+ * A request to do born of a detection for `source`, on the league's team `team`, whose game
+ * of 10 November starts in `hours` instead, with two attached events; gives the addresses of
+ * the request and of its events.
+ */
+async function detectionRequest(
+  db: Database,
+  { source, team, hours }: Readonly<{ source: 'p01' | 'p03'; team: string; hours: number }>,
+): Promise<readonly string[]> {
+  const [ref] = await db
+    .select()
+    .from(teamSourceRefs)
+    .where(eq(teamSourceRefs.sourceTeamRef, team));
+  const teamId = ref?.teamId ?? 0;
+  const startAt = toEpochMs(AT + hours * HOUR);
+  const ofTeam = or(eq(games.homeTeamId, teamId), eq(games.awayTeamId, teamId));
+  await db
+    .update(games)
+    .set({ scheduledStartAt: new Date(startAt), gameDayOn: gameDay(startAt) })
+    .where(and(eq(games.gameDayOn, '2026-11-10'), ofTeam));
+  const player = await insertPlayer(db, { source, overrides: { currentTeamId: teamId } });
+  const request = await insertRequest(db, {
+    playerId: player.id,
+    overrides: { trigger: 'detection', createdAt: new Date(AT - hours * HOUR) },
+  });
+  const addresses = [`/backtests/${String(request.id)}`];
+  for (const age of [2, 1]) {
+    const event = await insertDetectedEvent(db, {
+      playerId: player.id,
+      overrides: { referenceAt: new Date(AT - age * HOUR) },
+    });
+    await db
+      .insert(backtestRequestEvents)
+      .values({ backtestRequestId: request.id, playerEventId: event.id });
+    addresses.push(`/events/${String(event.id)}`);
+  }
+  return addresses;
+}
+
+/** The requests of CA-IHM-04, a manual one, the oldest, and two born of a detection: their addresses. */
+async function threeRequests(db: Database) {
+  await insertLeagueSeason(db, '2026-27');
+  await insertEventType(db);
+  const player = await insertPlayer(db, { source: 'p04' });
+  const manual = await insertRequest(db, {
+    playerId: player.id,
+    overrides: { createdAt: new Date(AT - 90 * HOUR) },
+  });
+  return {
+    manual: [`/backtests/${String(manual.id)}`],
+    in30Hours: await detectionRequest(db, { source: 'p01', team: '1', hours: 30 }),
+    in6Hours: await detectionRequest(db, { source: 'p03', team: '4', hours: 6 }),
+  };
+}
+
 /** Stores the directory of 2025-26 as the fake statistics source serves it. */
 async function storeSourceDirectory(db: Database): Promise<void> {
   const outcome = await createFakeStatsSource().getSeasonPlayers(
@@ -261,6 +330,48 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
       'Ejected during the game: a case of Ansel Varga (Media storm)Game of Tue 22 Oct 2024',
     ]);
     expect(itemsOf('Backtest requests to do')[0]).toContain('Prompt copied');
+  });
+
+  it('[CA-IHM-04] [IHM-20] [CL-IHM-26] shows the requests in the order of the Lot 2 list, 6 h, 30 h, then the manual one, only the first with its deadline soon, and defines the measured game once', async () => {
+    const db = await servedDatabase();
+    const { manual, in30Hours, in6Hours } = await threeRequests(db);
+    await serveLot2List();
+
+    const { container } = await shown();
+
+    expect(linksOf('Backtest requests to do').map(([, address]) => address)).toStrictEqual([
+      ...in6Hours,
+      ...in30Hours,
+      ...manual,
+    ]);
+    const requests = within(sectionOf('Backtest requests to do'));
+    expect(
+      requests
+        .getAllByRole('listitem')
+        .filter((item) => within(item).queryByText('Deadline soon') !== null)
+        .map((item) => within(item).getAllByRole('link')[0]?.getAttribute('href')),
+    ).toStrictEqual([in6Hours[0]]);
+    // Four attached events, and the first alone opens the definition of its label.
+    expect(requests.getAllByText('Upcoming')).toHaveLength(4);
+    const [first] = requests.getAllByRole('list', { name: 'Detected events' });
+    expect(screen.getAllByRole('button', { name: 'Measured game' })).toStrictEqual([
+      within(first ?? container).getByRole('button', { name: 'Measured game' }),
+    ]);
+    await expect(violations(container)).resolves.toStrictEqual([]);
+  });
+
+  it('[IHM-65] draws no attached event in Lot 1, where the requests stay oldest first', async () => {
+    const db = await servedDatabase();
+    const { manual, in30Hours, in6Hours } = await threeRequests(db);
+
+    await shown();
+
+    expect(linksOf('Backtest requests to do').map(([, address]) => address)).toStrictEqual([
+      manual[0],
+      in30Hours[0],
+      in6Hours[0],
+    ]);
+    expect(screen.queryByText('Measured game')).not.toBeInTheDocument();
   });
 
   it('[IHM-20] says there is nothing to do when every section is empty, with no heading of an empty section', async () => {
@@ -456,7 +567,7 @@ describe('the to-do list of Home', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
     await servedDatabase();
     // Both date columns are nullable, though the checks of `events` give every event one:
     // only the read of the list can hand the block an item with neither.
-    const undated: EventReviewTodoItem = {
+    const undated: Todo.EventReviewTodoItem = {
       ref: { kind: 'type_review', id: 'media-storm' },
       mark: 'to_requalify',
       eventId: 1,

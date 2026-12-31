@@ -108,10 +108,24 @@ function CaseReviewItem({ item }: ItemProps<CaseReviewTodoItem>): ReactNode {
   );
 }
 
+/**
+ * The first request of the list with an attached event, the one that opens the definition of
+ * the measured game (CL-IHM-26); none while no request has one, as in Lot 1.
+ */
+function firstWithEvents(list: TodoList): TodoItem | undefined {
+  return list.sections
+    .flatMap((section) => section.items)
+    .find((item) => 'requestKind' in item && item.attachedEvents.length > 0);
+}
+
 /** One item, by the section that holds it and the fields that tell it apart. */
-function Item({ item, context }: ItemProps<TodoItem>): ReactNode {
+function Item({
+  item,
+  context,
+  isFirstWithEvents,
+}: ItemProps<TodoItem> & Readonly<{ isFirstWithEvents: boolean }>): ReactNode {
   if ('requestKind' in item) {
-    return <RequestItem item={item} context={context} />;
+    return <RequestItem item={item} context={context} isFirstWithEvents={isFirstWithEvents} />;
   }
   if ('proposal' in item) {
     return <SupplementItem item={item} context={context} />;
@@ -150,7 +164,12 @@ function keyOf(item: TodoItem): string {
 function Section({
   section,
   context,
-}: Readonly<{ section: TodoSection; context: ItemContext }>): ReactNode {
+  first,
+}: Readonly<{
+  section: TodoSection;
+  context: ItemContext;
+  first: TodoItem | undefined;
+}>): ReactNode {
   const headingId = `todo-${section.section}`;
   const title = valueLabel('TodoSection', section.section);
   return (
@@ -168,7 +187,7 @@ function Section({
         <ul className="flex flex-col gap-4">
           {section.items.map((item) => (
             <li key={keyOf(item)} className="flex flex-col gap-2">
-              <Item item={item} context={context} />
+              <Item item={item} context={context} isFirstWithEvents={item === first} />
             </li>
           ))}
         </ul>
@@ -213,11 +232,12 @@ export async function TodoListBlock(): Promise<ReactNode> {
   const at = now();
   const [list, zone] = await Promise.all([todoList(db), getParam(db, 'display.timeZone')]);
   const context = { at, zone, teamNames: await teamNamesFor(db, list) };
+  const first = firstWithEvents(list);
   return (
     <Card title={<GlossaryTerm term="toDoList" />}>
       {list.count === 0 && <p>{sentence('interface.nothingToDo')}</p>}
       {list.sections.map((section) => (
-        <Section key={section.section} section={section} context={context} />
+        <Section key={section.section} section={section} context={context} first={first} />
       ))}
     </Card>
   );

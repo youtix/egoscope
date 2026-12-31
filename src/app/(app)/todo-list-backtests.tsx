@@ -1,12 +1,13 @@
 import { paths } from '@/lib/navigation';
-import { requestDeadlineText } from '@/lib/screen-parts';
+import { attachedEventText, requestDeadlineText } from '@/lib/screen-parts';
 import { formatDate, formatGameTime, toIsoDate } from '@/lib/time';
-import { Badge, DefinitionList } from '@/lib/ui';
-import { sentence, valueLabel } from '@/lib/wording';
+import { Badge, DefinitionList, GlossaryTerm, StatusPill, TextLink } from '@/lib/ui';
+import { label, sentence, valueLabel } from '@/lib/wording';
 
 import { ItemLink } from './todo-list-item';
 
 import type { ItemContext, ItemProps } from './todo-list-item';
+import type { AttachedEvent } from '@/lib/backtests';
 import type { RequestTodoItem, SupplementTodoItem } from '@/lib/todo';
 import type { DefinitionItem } from '@/lib/ui';
 import type { ReactNode } from 'react';
@@ -38,15 +39,78 @@ function requestFacts(item: RequestTodoItem, { at, zone }: ItemContext): Definit
 }
 
 /**
- * A request to do (IHM-20, BKT-17): its player, trigger and kind, its deadline in the
- * owner's zone, in the short form, with the time remaining, and the marks "Deadline soon",
- * "Prompt copied" and that of a prompt that used an earlier sheet version (TAX-23).
+ * A detected event attached to a request (BKT-18, CL-BKT-23): the link to its page, its status
+ * when the owner dismissed it, its measured game, upcoming with the time remaining, played
+ * with the mention that the backtest comes after it, or why none is known. The label of the
+ * measured game opens its definition when `opensDefinition` says so (CL-IHM-26).
  */
-export function RequestItem({ item, context }: ItemProps<RequestTodoItem>): ReactNode {
+function AttachedEventLine({
+  event,
+  context,
+  opensDefinition,
+}: Readonly<{ event: AttachedEvent; context: ItemContext; opensDefinition: boolean }>): ReactNode {
+  const text = attachedEventText(event, context.at, context.zone);
+  return (
+    <>
+      <p className="flex flex-wrap items-center gap-2">
+        <TextLink href={paths.event(event.id)} label={text.link} />
+        {event.isDismissed && <StatusPill label={label('DetectedEventStatus', 'dismissed')} />}
+      </p>
+      <DefinitionList
+        items={[
+          {
+            term: <GlossaryTerm term="measuredGame" plain={!opensDefinition} />,
+            key: 'game',
+            details: (
+              <div className="flex flex-col items-start gap-1">
+                {text.timing !== null && <StatusPill label={text.timing} />}
+                <span>{text.game}</span>
+              </div>
+            ),
+          },
+          ...(text.timeRemaining === null
+            ? []
+            : [{ term: sentence('backtests.requestTimeRemaining'), details: text.timeRemaining }]),
+        ]}
+      />
+      {text.mention !== null && <p className="first-letter:uppercase">{text.mention}</p>}
+    </>
+  );
+}
+
+/**
+ * A request to do (IHM-20, BKT-17): its player, trigger and kind, its deadline in the
+ * owner's zone, in the short form, with the time remaining, the detected events attached to
+ * it in the order of the read (BKT-18), and the marks "Deadline soon", "Prompt copied" and
+ * that of a prompt that used an earlier sheet version (TAX-23). The first event opens the
+ * definition of the measured game when the request is the list's first with an event, which
+ * `isFirstWithEvents` says (CL-IHM-26).
+ */
+export function RequestItem({
+  item,
+  context,
+  isFirstWithEvents,
+}: ItemProps<RequestTodoItem> & Readonly<{ isFirstWithEvents: boolean }>): ReactNode {
   return (
     <>
       <ItemLink href={paths.request(item.id)} text={item.player.displayName} />
       <DefinitionList items={requestFacts(item, context)} />
+      {item.attachedEvents.length > 0 && (
+        <ul
+          aria-label={sentence('interface.detectedEvents')}
+          className="flex flex-col gap-3 border-l border-line pl-4"
+        >
+          {item.attachedEvents.map((event, index) => (
+            <li key={event.id} className="flex flex-col gap-2">
+              <AttachedEventLine
+                event={event}
+                context={context}
+                opensDefinition={isFirstWithEvents && index === 0}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
       <span className="flex flex-wrap gap-2">
         {item.isDeadlineSoon && <Badge label={sentence('interface.deadlineSoon')} />}
         {item.lastCopiedAt !== null && <Badge label={sentence('backtests.promptCopied')} />}
