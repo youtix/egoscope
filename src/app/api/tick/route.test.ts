@@ -86,6 +86,32 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
   const moveTo = (minutes: number) => clock.advance(AT + minutes * MINUTE - clock.now());
 
+  /**
+   * One server instance over a database of its own, with the minute of each opening of that
+   * database, and a call that sends it an accepted tick at a minute and runs the work left
+   * for after its answer.
+   */
+  async function serve() {
+    const database = await createTestDatabase();
+    onTestFinished(database.close);
+    // The first pass runs the weekly backup of that Monday, which reads through the direct
+    // connection.
+    onTestFinished(serveTestDatabase(database));
+    const openedAt: number[] = [];
+    getDb.mockImplementation(async () => {
+      openedAt.push((clock.now() - AT) / MINUTE);
+      await Promise.resolve();
+      return { ok: true, db: database.db };
+    });
+    const instance = await load();
+    const tickAt = async (minutes: number) => {
+      moveTo(minutes);
+      await instance.route.POST(request({ authorization: BEARER }));
+      await runAfterAnswers();
+    };
+    return { ...instance, database, openedAt, tickAt };
+  }
+
   it('[TRV-65] [CA-TRV-21] refuses a tick without the bearer secret, with a wrong one or with the bare secret, with 401 and nothing run, and the next pass journals each refusal with its instant', async () => {
     const stub = noQueryDatabase();
     getDb.mockResolvedValue({ ok: true, db: stub.db });
@@ -325,5 +351,28 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         [NOT_A_DUPLICATE, { cache: 'unavailable' }],
       ],
     );
+  });
+
+  it('[TRV-25] [TRV-27] opens the database at the first tick after a schedule parameter changed, and plans the purge at its new time', async () => {
+    const { database, openedAt, tickAt, wakePlan } = await serve();
+    const { setParam } = await import('@/lib/params');
+
+    await tickAt(0);
+    await tickAt(5);
+    moveTo(6);
+    const saved = await database.db.transaction(async (tx) =>
+      setParam(tx, { key: 'scheduler.purgeTime', value: '12:00', expectedVersion: 0 }),
+    );
+    await tickAt(10);
+    await tickAt(15);
+
+    expect(saved.ok).toBe(true);
+    expect(openedAt).toStrictEqual([0, 10]);
+    const reading = await wakePlan.readPlan(clock.now());
+    // 12:00 in Paris, where the owner is, is 11:00 UTC.
+    expect(reading.ok && reading.plan.entries.find(({ task }) => task === 'purge')).toStrictEqual({
+      task: 'purge',
+      dueAt: AT + 60 * MINUTE,
+    });
   });
 });
