@@ -25,13 +25,15 @@ import {
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
 import type { IdentityFormState, IdentityInput } from './schema';
+import type { requestDerivation as RequestDerivation } from '@/lib/calendar-events';
 import type { Database } from '@/lib/db';
 import type { reprefilterForVariant as ReprefilterForVariant } from '@/lib/detection';
 import type { NewNameVariant } from '@/lib/players';
 
 // The doubles are hoisted: the file under test is loaded afresh under each lot, and the
-// mocked modules that it then imports are these. The two re-prefilters stay the real ones,
-// watched, so that a test sees what was asked and can make one refuse.
+// mocked modules that it then imports are these. The two re-prefilters and the derivation
+// request stay the real ones, watched, so that a test sees what was asked and can make one
+// refuse.
 const doubles = vi.hoisted(() => ({
   requireSession: vi.fn(),
   refresh: vi.fn(),
@@ -40,7 +42,15 @@ const doubles = vi.hoisted(() => ({
   reprefilterForVariant: vi.fn<typeof ReprefilterForVariant>(),
   // The real re-prefilter of a variant, which a test runs before it makes a later call refuse.
   realVariantRead: vi.fn<typeof ReprefilterForVariant>(),
+  requestDerivation: vi.fn<typeof RequestDerivation>(),
+  realDerivationRequest: vi.fn<typeof RequestDerivation>(),
 }));
+vi.mock(import('@/lib/calendar-events'), async (importOriginal) => {
+  const actual = await importOriginal();
+  doubles.realDerivationRequest.mockImplementation(actual.requestDerivation);
+  doubles.requestDerivation.mockImplementation(actual.requestDerivation);
+  return { ...actual, requestDerivation: doubles.requestDerivation };
+});
 vi.mock(import('@/lib/detection'), async (importOriginal) => {
   const actual = await importOriginal();
   doubles.realVariantRead.mockImplementation(actual.reprefilterForVariant);
@@ -169,6 +179,7 @@ describe('saveIn', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     doubles.refresh.mockReset();
     doubles.reprefilterForPlayer.mockClear();
     doubles.reprefilterForVariant.mockClear();
+    doubles.requestDerivation.mockClear();
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** Saves `input` under the lot switch at `lot`, as the action does, in one transaction. */
@@ -271,6 +282,38 @@ describe('saveIn', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
 
     expect(answer).toStrictEqual({ ...state, message: NOT_STORED });
     expect(variantsRead()).toHaveLength(2);
+    await expect(everything(db)).resolves.toStrictEqual(before);
+    expect(doubles.requestRun).toHaveBeenCalledTimes(0);
+    expect(doubles.refresh).toHaveBeenCalledTimes(0);
+  });
+  it('[CL-JOU-03] [CL-TAX-19] saves nothing when a derivation request refuses: the player, the team and the requests unchanged, no run asked, and the sentence of a save that cannot be made', async () => {
+    await insertLeagueSeason(db, SEASON);
+    const [team] = await teams(db);
+    vi.resetModules();
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    const { saveIdentity } = await import('./actions');
+    // The request of the birthday is recorded before that of the team entry refuses.
+    doubles.requestDerivation
+      .mockImplementationOnce(doubles.realDerivationRequest)
+      .mockResolvedValueOnce(err('not_calendar_derived'));
+    const counts = { eventsAdded: 0, casesAdded: 0, eventsDropped: 0, casesDropped: 0 };
+    const state: IdentityFormState = {
+      ...shownOf(playerId, version),
+      preview: { birthday: { month: 10, day: 23 }, counts },
+    };
+    const form = new FormData();
+    form.set('displayName', RENAMED);
+    form.set('team', String(team?.teamId));
+    form.set('birthday', '10-23');
+    const before = await everything(db);
+
+    const answer = await saveIdentity(state, form);
+
+    expect(answer).toStrictEqual({ ...state, message: NOT_STORED });
+    expect(doubles.requestDerivation.mock.calls.map((call) => call.slice(1))).toStrictEqual([
+      [{ kind: 'full', player: playerId, cause: 'birthday_changed' }],
+      [{ kind: 'full', player: playerId, cause: 'team_change_entered' }],
+    ]);
     await expect(everything(db)).resolves.toStrictEqual(before);
     expect(doubles.requestRun).toHaveBeenCalledTimes(0);
     expect(doubles.refresh).toHaveBeenCalledTimes(0);
