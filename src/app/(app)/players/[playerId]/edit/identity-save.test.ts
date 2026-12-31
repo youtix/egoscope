@@ -24,7 +24,7 @@ import {
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import type { IdentityInput, StateInput } from './schema';
+import type { IdentityFormState, IdentityInput } from './schema';
 import type { Database } from '@/lib/db';
 import type { reprefilterForVariant as ReprefilterForVariant } from '@/lib/detection';
 import type { NewNameVariant } from '@/lib/players';
@@ -121,7 +121,7 @@ async function alreadyHas(db: Database, playerId: string, text: string): Promise
 }
 
 /** What the form showed of the player, who has no team. */
-const shownOf = (playerId: string, version: number): StateInput => ({
+const shownOf = (playerId: string, version: number): IdentityFormState => ({
   playerId,
   shown: { version, birthday: BIRTHDAY, teamId: null },
 });
