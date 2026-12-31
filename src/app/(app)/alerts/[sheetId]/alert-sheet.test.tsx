@@ -159,11 +159,13 @@ describe('AlertSheet', () => {
     ]);
     expect(screen.getByText('possible, increase')).toBeVisible();
     expect(screen.getAllByText(/7 valid cases/u)[0]).toBeVisible();
-    expect(screen.getByText('Wednesday 18 November 2026, 01:30 Paris time')).toBeVisible();
+    expect(
+      screen.getByText('Wednesday 18 November 2026, 01:30 Paris time — Tuesday evening in the US'),
+    ).toBeVisible();
     expect(screen.getByText('Small sample')).toBeVisible();
   });
 
-  it('[IHM-34] [ALE-27] shows the outcome of a closed sheet after its caveats', () => {
+  it('[IHM-34] shows the outcome of a closed sheet after its caveats', () => {
     shown(CLOSED);
 
     expect(headings()).toStrictEqual([
@@ -177,11 +179,11 @@ describe('AlertSheet', () => {
     ]);
   });
 
-  it('[ALE-09] hands the frozen facts of the profile to the sensitivity block', () => {
+  it('hands the frozen facts of the profile to the sensitivity block', () => {
     shown(OPEN);
 
     expect(screen.getByText('Cases disagree')).toBeVisible();
-    expect(screen.getByText('Excluded by hand 2')).toBeVisible();
+    expect(screen.getByText('Excluded by you 2')).toBeVisible();
   });
 
   it.each([
@@ -190,7 +192,7 @@ describe('AlertSheet', () => {
     { name: 'a canceled sheet', view: CANCELED, status: 'Canceled', lateMarks: 0 },
     { name: 'a late sheet', view: LATE, status: 'Open', lateMarks: 1 },
   ])(
-    '[IHM-34] [ALE-24] [ALE-26] gives in the heading of $name its player with their link, its status and whether it is late',
+    '[IHM-34] gives in the heading of $name its player with their link, its status and whether it is late',
     async ({ view, status, lateMarks }) => {
       const container = shown(view);
 

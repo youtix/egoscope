@@ -34,7 +34,7 @@ const frozenWith = (detail: unknown): SheetSnapshot => ({
 });
 
 describe('frozenFactsOf', () => {
-  it('[ALE-09] [ALE-19] reads every fact that the detail of a frozen profile keeps, and leaves its notices', () => {
+  it('reads every fact that the detail of a frozen profile keeps, and leaves its notices', () => {
     const warnings = [
       { kind: 'confounder_not_separable', criterion: 'injury_return' },
       { kind: 'all_excluded_for_unusual_stakes' },
@@ -76,7 +76,7 @@ describe('frozenFactsOf', () => {
     });
   });
 
-  it('[ALE-09] gives no entry to a criterion that excluded no case', () => {
+  it('gives no entry to a criterion that excluded no case', () => {
     const { excludedByCriterion } = frozenFactsOf(
       frozenWith({
         excludedReasons: Object.fromEntries([
@@ -93,7 +93,7 @@ describe('frozenFactsOf', () => {
     ['a section without a profile', null],
     ['a profile without a detail', frozenWith(null)],
     ['a detail without any key', frozenWith({})],
-  ])('[ALE-09] gives the empty facts for %s', (_name, snapshot) => {
+  ])('gives the empty facts for %s', (_name, snapshot) => {
     expect(frozenFactsOf(snapshot)).toStrictEqual(NO_FACTS);
   });
 

@@ -59,7 +59,7 @@ async function servedSheet(): Promise<number> {
 }
 
 describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[IHM-34] [ALE-15] shows the sheet as it is stored, with the time remaining before tip-off at the time of the request', async () => {
+  it('[IHM-34] shows the sheet as it is stored, with the time remaining before tip-off at the time of the request', async () => {
     const sheetId = await servedSheet();
 
     const { container } = render(await SheetBlock({ sheetId }));
@@ -68,7 +68,9 @@ describe('SheetBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       screen.getByRole('heading', { level: 2, name: `Sheet no. ${String(sheetId)}` }),
     ).toBeVisible();
     expect(screen.getByRole('link', { name: 'Ansel Varga' })).toBeVisible();
-    expect(screen.getByText('Wednesday 18 November 2026, 01:30 Paris time')).toBeVisible();
+    expect(
+      screen.getByText('Wednesday 18 November 2026, 01:30 Paris time — Tuesday evening in the US'),
+    ).toBeVisible();
     expect(screen.getByText('in 3 h 20')).toBeVisible();
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });

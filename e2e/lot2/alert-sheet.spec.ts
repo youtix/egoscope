@@ -23,6 +23,10 @@ const sheetsOf = (page: Page, section: string): Locator =>
 const blockHeadings = (page: Page): Locator =>
   page.getByRole('main').getByRole('heading', { level: 2 });
 
+/** The text `text` that the owner sees: the history that they come from stays in the document, hidden. */
+const shownText = (page: Page, text: string): Locator =>
+  page.getByText(text, { exact: true }).filter({ visible: true });
+
 /** Opens the first of the sheets `lines` of the history, and checks what every sheet shows: its number, its player and, at its end, the standing notice. */
 async function openFirst(page: Page, lines: Locator): Promise<void> {
   const link = lines.first().getByRole('link', { name: /^Sheet no\. \d+$/u });
@@ -33,7 +37,7 @@ async function openFirst(page: Page, lines: Locator): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Alert sheet' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 2, name: number, exact: true })).toBeVisible();
   await expect(page.getByRole('main').getByRole('link', { name: ANSEL })).toBeVisible();
-  await expect(page.getByText(STANDING_NOTICE, { exact: true })).toBeVisible();
+  await expect(shownText(page, STANDING_NOTICE)).toBeVisible();
   const text = await page.getByRole('main').innerText();
   expect(text.trimEnd().endsWith(STANDING_NOTICE)).toBe(true);
   assertNoBettingWords(text);
@@ -42,7 +46,7 @@ async function openFirst(page: Page, lines: Locator): Promise<void> {
 // This journey only reads, and asserts only sheets of its world, found by what they show: other
 // journeys add sheets to the same history.
 test.describe('an alert sheet', () => {
-  test('[IHM-34] [ALE-17] [ALE-18] [ALE-27] reads an open, a closed and a late sheet from top to bottom, with nothing to open', async ({
+  test('[IHM-34] [ALE-17] [ALE-18] reads an open, a closed and a late sheet from top to bottom, with nothing to open', async ({
     page,
   }) => {
     const seeded = await page.request.post('/api/test/seed', { data: { scenarios: SCENARIOS } });
@@ -68,16 +72,16 @@ test.describe('an alert sheet', () => {
       'Expected game',
       'Caveats',
     ]);
-    await expect(page.getByText('possible, increase', { exact: true })).toBeVisible();
-    await expect(page.getByText('Open', { exact: true })).toBeVisible();
+    await expect(shownText(page, 'possible, increase')).toBeVisible();
+    await expect(shownText(page, 'Open')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Late', exact: true })).toHaveCount(0);
 
     await page.goto(history);
     await openFirst(page, sheetsOf(page, 'Closed').filter({ hasText: 'Confirmed' }));
-    await expect(page.getByText('Closed', { exact: true })).toBeVisible();
+    await expect(shownText(page, 'Closed')).toBeVisible();
     await expect(blockHeadings(page).last()).toHaveText('Outcome');
-    await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
-    await expect(page.getByText('+0.50', { exact: true })).toBeVisible();
+    await expect(shownText(page, 'Confirmed')).toBeVisible();
+    await expect(shownText(page, '+0.50')).toBeVisible();
 
     await page.goto(history);
     await openFirst(page, sheetsOf(page, 'Open').filter({ has: lateMark }));

@@ -87,7 +87,7 @@ async function outcomeOf(
 }
 
 describe('readAlertSheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
-  it('[ALE-27] gives the case and the tracking of an outcome that has a case, read once each, and neither for one that has none', async () => {
+  it('gives the case and the tracking of an outcome that has a case, read once each, and neither for one that has none', async () => {
     const { db, sheetId, ...of } = await sheetWithSection();
     const { id: caseId } = await insertAwaitingCase(db, { playerId: of.playerId });
     await insertTrackedCase(db, { caseId });
@@ -112,7 +112,7 @@ describe('readAlertSheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(asked.tracked.mock.calls).toStrictEqual([[caseId]]);
   });
 
-  it('[ALE-09] [ALE-19] gives each section the facts frozen with its profile, and none to a section without a profile', async () => {
+  it('gives each section the facts frozen with its profile, and none to a section without a profile', async () => {
     const { db, sheetId, sectionId } = await sheetWithSection();
     await insertSheetSnapshot(db, {
       owner: { sectionId },
@@ -164,7 +164,7 @@ describe('readAlertSheet', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
   });
 
-  it('[IHM-34] [IHM-14] gives the sheet itself and the zone of the owner', async () => {
+  it('[IHM-34] gives the sheet itself and the zone of the owner', async () => {
     const { db, playerId, sheetId } = await sheetWithSection();
     await setOwnerParam(db, 'display.timeZone', 'America/New_York');
 
