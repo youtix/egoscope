@@ -45,16 +45,35 @@ const SERVICES: readonly ServiceCheck['service'][] = [
   'trigger_service',
 ];
 
-/** The answer of a check at `checkedAt`, every service passing but those of `failures`. */
-function checked(
+// The services of Lot 2 come after those of Lot 1.
+const LOT_2_SERVICES: readonly ServiceCheck['service'][] = [
+  ...SERVICES,
+  'language_model',
+  'news_feeds',
+  'notifications',
+];
+
+type Failure = readonly [ServiceCheck['service'], ...string[]];
+
+/** The answer of a check of `checkedServices` at `checkedAt`, every one passing but those of `failures`. */
+function answerOf(
+  checkedServices: readonly ServiceCheck['service'][],
   checkedAt: InstallationCheck['checkedAt'],
-  ...failures: readonly (readonly [ServiceCheck['service'], ...string[]])[]
+  failures: readonly Failure[],
 ): InstallationCheckAnswer {
-  const services = SERVICES.map((service): ServiceCheck => {
+  const services = checkedServices.map((service): ServiceCheck => {
     const [, ...problems] = failures.find(([failed]) => failed === service) ?? [service];
     return { service, result: problems.length === 0 ? 'success' : 'failure', problems };
   });
   return { ok: true, check: { checkedAt, services } };
+}
+
+/** The answer of a check at `checkedAt`, every service passing but those of `failures`. */
+function checked(
+  checkedAt: InstallationCheck['checkedAt'],
+  ...failures: readonly Failure[]
+): InstallationCheckAnswer {
+  return answerOf(SERVICES, checkedAt, failures);
 }
 
 const HOST_AND_STORAGE_FAILED = checked(
@@ -174,6 +193,31 @@ describe('InstallationCheckSection', () => {
       ['Task trigger', 'OK'],
     ]);
     expect(screen.getByRole('status')).toHaveTextContent(ONE_FAILED);
+  });
+
+  it('[TRV-47] shows the three services of Lot 2 after the six of Lot 1, with every problem of the one that failed, and counts it', async () => {
+    const first = 'The first invented problem of the news feeds.';
+    const second = 'The second invented problem of the news feeds.';
+    const { press } = setUp(answerOf(LOT_2_SERVICES, AT, [['news_feeds', first, second]]));
+
+    await press();
+
+    await screen.findByText(DATED);
+    expect(rows()).toStrictEqual([
+      ['Database', 'OK'],
+      ['Runtime cache', 'OK'],
+      ['Hosting', 'OK'],
+      ['Stats source', 'OK'],
+      ['Backup storage', 'OK'],
+      ['Task trigger', 'OK'],
+      ['Language model', 'OK'],
+      ['News feeds', `Failed${first}${second}`],
+      ['Notifications', 'OK'],
+    ]);
+    expect(screen.getByText(first)).toBeVisible();
+    expect(screen.getByText(second)).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent(ONE_FAILED);
+    expect(await accessibilityViolations()).toStrictEqual([]);
   });
 
   it('[TRV-47] replaces the results and their date by those of the next check', async () => {
