@@ -1,5 +1,6 @@
 /**
- * The `test` and `expect` of every end-to-end spec: Playwright's, with the
+ * The `test` and `expect` of every end-to-end spec but the sweeps, which take them from
+ * sweep-test.ts, an extension of these: Playwright's, with the
  * accessibility watch of accessibility.ts on the test's `page` and on every page
  * that the test passes to `accessibility.watch`, a browser context that starts
  * signed in, unless the spec says `test.use({ signedIn: false })`, and the test's

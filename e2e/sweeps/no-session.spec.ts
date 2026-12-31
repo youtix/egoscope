@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import { LOT_1_ROUTES } from './routes';
 
 test.describe('without a session', () => {

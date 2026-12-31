@@ -11,9 +11,9 @@
  * What the screen does not show, such as the content of a closed disclosure, is neither judged
  * nor counted: a test that wants it judged opens it first.
  */
-import { expect } from '@playwright/test';
 import { z } from 'zod';
 
+import { expect } from '../fixtures/sweep-test';
 import { LOT_1_ROUTES, OBJECT_ROUTES } from './routes';
 
 import type { ObjectRoute } from './routes';
