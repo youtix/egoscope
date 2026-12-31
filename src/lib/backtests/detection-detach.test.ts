@@ -90,7 +90,7 @@ describe('detachFromRequests', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     return team?.id ?? 0;
   }
 
-  /** Follows the invented player `source`, on the league's team `team`, with his lines. */
+  /** Follows the invented player `source`, on the league's team `team`, with their lines. */
   async function follow(source: LeaguePlayer, team: string): Promise<string> {
     const player = await insertPlayer(db, {
       source,
