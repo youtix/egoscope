@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { createTestDatabase } from '@/lib/db';
 import { DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 
-import { readColumns } from './sensitive-audit';
+import { readColumns, readModel } from './sensitive-audit';
 import { auditLot2, readChecks, readLot2Model } from './sensitive-audit-lot2';
 
 import type { DataModel, SchemaColumn } from './sensitive-audit';
@@ -61,8 +61,10 @@ describe('the audit of the Lot 2 tables', { timeout: DATABASE_TEST_TIMEOUT_MS },
         'telegram_links',
       ]),
     );
-    // The core tables are the other audit's.
+    // The core tables are the other audit's, and no table is left to neither.
     expect(tables).not.toContain('events');
+    const core = new Set(readModel().columns.map(({ table }) => table));
+    expect(columns.filter(({ table }) => !tables.has(table) && !core.has(table))).toStrictEqual([]);
     expect(columns.filter(({ table }) => tables.has(table))).toHaveLength(model.columns.length);
   });
 
