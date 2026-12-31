@@ -39,8 +39,8 @@ import { eraseEventWithScope } from './withdraw';
 
 import type { EventErasure, PlayerEraser } from './erase-player';
 import type { UnreadSentMessage } from './erase-scope';
+import type { DeletionOutcome, SentMessage } from './event-lists';
 import type { PlayerDeletionRun, PlayerTelegramDeletion } from './player-data';
-import type { DeletionOutcome, SentMessage } from './withdraw';
 import type { Database, Transaction } from '@/lib/db';
 import type { DeleteRowsRefusal, PlayerDetail } from '@/lib/players';
 import type { StatsSource, StatsSourceAccess } from '@/lib/stats-source';

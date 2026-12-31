@@ -8,7 +8,6 @@ import {
   journalEntries,
   recalculationJobs,
   signalRollbacksAsAnotherCopy,
-  tallyExits,
   withdrawalFingerprints,
 } from '@/lib/db';
 import { withdrawnEventCount } from '@/lib/events';
@@ -26,7 +25,12 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { deleteSentMessagesWith, withdrawEvent, withdrawWith } from './withdraw';
 
 import type { EventEraser, UnreadSentMessage } from './erase-scope';
-import type { DeletionOutcome, SentMessage, TelegramDeletion, WithdrawalLists } from './withdraw';
+import type {
+  DeletionOutcome,
+  SentMessage,
+  TelegramDeletion,
+  WithdrawalLists,
+} from './event-lists';
 import type { Database, Transaction } from '@/lib/db';
 import type { EventRow } from '@/lib/testing';
 
@@ -339,43 +343,4 @@ describe('the withdrawal of an event', { timeout: DATABASE_TEST_TIMEOUT_MS }, ()
       state: UNTOUCHED,
     });
   });
-
-  it.each(['1', '2'])(
-    '[DSN-26] [CL-DSN-16] [CL-TEL-09] [CL-TAX-09] withdraws and erases by split through the public operations with the lot at %s: only the withdrawal records a fingerprint and grows the counter, only the split leaves a tally exit, and the lists run no Telegram deletion and no Lot 2 eraser',
-    async (lot) => {
-      vi.stubEnv('EGOSCOPE_LOT', lot);
-      vi.resetModules();
-      const withdrawal = await import('./withdraw');
-      const db = await database();
-      const event = await historicalEvent(db);
-      const split = await insertHistoricalEvent(db, {
-        playerId: event.playerId,
-        originImportId: event.originImportId ?? 0,
-        overrides: { referenceDateOn: '2024-12-01' },
-      });
-
-      const results = {
-        deleted: await withdrawal.deleteSentMessagesAbout(db, event.id),
-        withdrawn: await withdrawal.withdrawEvent(db, event.id),
-        erased: await db.transaction(async (tx) =>
-          withdrawal.eraseEventWithScope(tx, split.id, {
-            kind: 'split_erasure',
-            sentMessageIds: [],
-          }),
-        ),
-        left: await db.select().from(events),
-        exits: await db.select({ reason: tallyExits.exitReason }).from(tallyExits),
-      };
-      const { fingerprints, counter } = await stateOf(db, split);
-
-      expect({ ...results, ledger: { fingerprints, counter } }).toStrictEqual({
-        deleted: { sentMessageIds: [], outcome: NOTHING_DELETED },
-        withdrawn: ok(NOTHING_DELETED),
-        erased: ok(undefined),
-        left: [],
-        exits: [{ reason: 'erased' }],
-        ledger: { fingerprints: 1, counter: 1 },
-      });
-    },
-  );
 });

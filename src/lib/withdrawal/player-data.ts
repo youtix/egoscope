@@ -22,12 +22,8 @@ import type {
   PlayerErasureRun,
   PlayerErasureVariant,
 } from './erase-player';
-import type {
-  DeletionOutcome,
-  SentMessage,
-  SentMessagesDeleted,
-  TelegramDeletionStep,
-} from './withdraw';
+import type { DeletionOutcome, SentMessage, TelegramDeletionStep } from './event-lists';
+import type { SentMessagesDeleted } from './withdraw';
 import type { Database, Transaction } from '@/lib/db';
 import type { DeleteRowsRefusal } from '@/lib/players';
 import type { Err, Result } from '@/lib/result';
