@@ -87,7 +87,7 @@ describe('DetectionJournalPage', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     const database = await createTestDatabase();
     onTestFinished(database.close);
     for (const minutesBefore of [2, 1, 0]) {
-      const startedAt = toEpochMs(AT - minutesBefore * MINUTE_MS);
+      const startedAt = new Date(AT - minutesBefore * MINUTE_MS);
       const run = await insertCollectionRun(database.db, {
         overrides: { taskKey: 'detection', dueAt: startedAt, startedAt },
       });
