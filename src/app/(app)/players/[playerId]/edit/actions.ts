@@ -22,22 +22,15 @@ import {
   stateInputOf,
 } from './schema';
 
-import type { Saved } from './identity-save';
+import type { Saved, SaveInRefusal } from './identity-save';
 import type { IdentityFormState, StateInput } from './schema';
-import type { DerivationRefusal } from '@/lib/calendar-events';
 import type { Database, DatabaseError } from '@/lib/db';
-import type {
-  Birthday,
-  IdentityFieldErrors,
-  IdentityRefusal,
-  PlayerDetail,
-  SharedVariant,
-} from '@/lib/players';
+import type { Birthday, IdentityFieldErrors, PlayerDetail, SharedVariant } from '@/lib/players';
 import type { SharedName } from '@/lib/screen-parts';
 import type { FieldErrors } from '@/lib/ui';
 
 /** Why a save wrote nothing. */
-type SaveRefusal = IdentityRefusal | DerivationRefusal | DatabaseError;
+type SaveRefusal = SaveInRefusal | DatabaseError;
 
 /**
  * Sends a device without an open session back to the screen, whose guard sends it to the

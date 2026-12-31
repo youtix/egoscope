@@ -4,16 +4,20 @@ import { ZodError } from 'zod';
 
 import { createRequest } from '@/lib/backtests';
 import {
+  articleParts,
   backtestRequests,
   createTestDatabase,
   followedPlayers,
   playerStatusChanges,
   serveTestDatabase,
 } from '@/lib/db';
+import { err } from '@/lib/result';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertArticle,
   insertEventType,
   insertPlayer,
+  insertPressSource,
   insertRequest,
   insertUnmappedPlayer,
   setOwnerParam,
@@ -29,14 +33,23 @@ import {
 import type { StatusState } from './status-fields';
 import type { cancelRequestToDo as CancelRequestToDo } from '@/lib/backtests';
 import type { Database } from '@/lib/db';
+import type { reprefilterForPlayer as ReprefilterForPlayer } from '@/lib/detection';
 
-const { requireSession, refresh, cancelRequestToDo, realCancellation } = vi.hoisted(() => ({
-  requireSession: vi.fn(),
-  refresh: vi.fn(),
-  cancelRequestToDo: vi.fn<typeof CancelRequestToDo>(),
-  // The real cancellation, which a test runs before it makes the step fail.
-  realCancellation: { run: undefined as typeof CancelRequestToDo | undefined },
-}));
+const { requireSession, refresh, cancelRequestToDo, realCancellation, reprefilterForPlayer } =
+  vi.hoisted(() => ({
+    requireSession: vi.fn(),
+    refresh: vi.fn(),
+    cancelRequestToDo: vi.fn<typeof CancelRequestToDo>(),
+    // The real cancellation, which a test runs before it makes the step fail.
+    realCancellation: { run: undefined as typeof CancelRequestToDo | undefined },
+    reprefilterForPlayer: vi.fn<typeof ReprefilterForPlayer>(),
+  }));
+// The real re-prefilter, watched, so that a test sees what was asked and can make it refuse.
+vi.mock(import('@/lib/detection'), async (importOriginal) => {
+  const actual = await importOriginal();
+  reprefilterForPlayer.mockImplementation(actual.reprefilterForPlayer);
+  return { ...actual, reprefilterForPlayer };
+});
 // The real cancellation, watched, so that a test sees whether the withdrawal called it.
 vi.mock(import('@/lib/backtests'), async (importOriginal) => {
   const actual = await importOriginal();
@@ -79,6 +92,9 @@ const SESSION = {
 const UNKNOWN_PLAYER = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
 const NO_REASON = '';
 const STATUS_CHANGED = 'Status changed';
+const YESTERDAY = new Date(AT - 86_400_000);
+const NOT_SAVED = 'The app cannot change his status right now: try again in a few minutes.';
+const ORRIN = 'Orrin Thistlewood';
 
 /**
  * A database of the test's own at a fixed instant, served by `serveTestDatabase` as the
@@ -144,12 +160,128 @@ async function storedRequest(db: Database, requestId: number) {
   return row;
 }
 
+/** The actions loaded afresh under the lot switch at `lot`, which is read once. */
+async function actionsAt(lot: '1' | '2') {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  return import('./identity-block-actions');
+}
+
+/** A paused player, and an article that cites him, left not relevant the day before. */
+async function pausedAndCited(db: Database) {
+  const player = await insertUnmappedPlayer(db, { displayName: ORRIN, status: 'paused' });
+  const source = await insertPressSource(db);
+  const article = await insertArticle(db, {
+    pressSourceId: source.id,
+    overrides: {
+      title: `${ORRIN} returns`,
+      processingStatus: 'not_relevant',
+      notRelevantReasons: ['no_followed_player'],
+      retentionClockStartedAt: YESTERDAY,
+      retainedPublishedAt: YESTERDAY,
+      firstCollectedAt: YESTERDAY,
+    },
+  });
+  return { player, articleId: article.id };
+}
+
+/** The parts of the article `articleId`, by their player and state. */
+async function partsOf(db: Database, articleId: number) {
+  return db
+    .select({
+      playerId: articleParts.playerId,
+      status: articleParts.status,
+      queueEntryKind: articleParts.queueEntryKind,
+    })
+    .from(articleParts)
+    .where(eq(articleParts.articleId, articleId));
+}
+
 describe('the status actions of the player page', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     requireSession.mockReset();
     requireSession.mockResolvedValue(SESSION);
     refresh.mockReset();
     cancelRequestToDo.mockClear();
+    reprefilterForPlayer.mockClear();
+  });
+
+  it('[JOU-20] [DET-07] while Lot 2 is active, a reactivation queues for him the recent article left not relevant that cites him', async () => {
+    const db = await servedDatabase();
+    const { player, articleId } = await pausedAndCited(db);
+    const actions = await actionsAt('2');
+
+    const state = await actions.reactivatePlayerAction(
+      player.id,
+      shown(player.rowVersion),
+      formWith(NO_REASON),
+    );
+
+    expect(state).toMatchObject({ status: 'succeeded' });
+    expect(reprefilterForPlayer.mock.calls.map((call) => call.slice(1))).toStrictEqual([
+      [player.id],
+    ]);
+    await expect(partsOf(db, articleId)).resolves.toStrictEqual([
+      { playerId: player.id, status: 'pending', queueEntryKind: 'automatic_reclassification' },
+    ]);
+  });
+
+  it('[JOU-20] [DET-07] while Lot 1 is active, a reactivation reads nothing again, on an article that cites him', async () => {
+    const db = await servedDatabase();
+    const { player, articleId } = await pausedAndCited(db);
+    const actions = await actionsAt('1');
+
+    const state = await actions.reactivatePlayerAction(
+      player.id,
+      shown(player.rowVersion),
+      formWith(NO_REASON),
+    );
+
+    expect(state).toMatchObject({ status: 'succeeded' });
+    expect(reprefilterForPlayer).toHaveBeenCalledTimes(0);
+    await expect(partsOf(db, articleId)).resolves.toStrictEqual([]);
+  });
+
+  it('[JOU-20] [DET-07] rolls the reactivation back when the re-prefilter refuses, with the sentence of a save that cannot be made: status and history unchanged', async () => {
+    const db = await servedDatabase();
+    const { player } = await pausedAndCited(db);
+    const history = await statusChanges(db, player.id);
+    reprefilterForPlayer.mockResolvedValueOnce(err('article_not_found'));
+    const actions = await actionsAt('2');
+
+    const state = await actions.reactivatePlayerAction(
+      player.id,
+      shown(player.rowVersion),
+      formWith(NO_REASON),
+    );
+
+    expect(state).toStrictEqual({
+      status: 'failed',
+      message: NOT_SAVED,
+      fieldErrors: {},
+      version: player.rowVersion,
+    });
+    expect(refresh).toHaveBeenCalledTimes(0);
+    await expect(storedPlayer(db, player.id)).resolves.toStrictEqual({
+      status: 'paused',
+      version: player.rowVersion,
+    });
+    await expect(statusChanges(db, player.id)).resolves.toStrictEqual(history);
+  });
+
+  it('[JOU-05] [JOU-20] while Lot 2 is active, a refused reactivation stays refused and reads nothing again', async () => {
+    const db = await servedDatabase();
+    const player = await insertPlayer(db);
+    const actions = await actionsAt('2');
+
+    const state = await actions.reactivatePlayerAction(
+      player.id,
+      shown(player.rowVersion),
+      formWith(NO_REASON),
+    );
+
+    expect(state).toMatchObject({ status: 'failed' });
+    expect(reprefilterForPlayer).toHaveBeenCalledTimes(0);
   });
 
   it('[JOU-27] [JOU-15] [CL-JOU-12] pauses an active player with the reason chosen, then refreshes the page', async () => {

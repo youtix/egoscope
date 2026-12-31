@@ -2,6 +2,8 @@ import { and, asc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
+  articleParts,
+  articles,
   backtestRequests,
   calendarDerivationRequests,
   createTestDatabase,
@@ -17,11 +19,14 @@ import {
   transaction,
 } from '@/lib/db';
 import { storeDirectory, teams } from '@/lib/games';
+import { err } from '@/lib/result';
 import { createFakeStatsSource, statsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertArticle,
   insertLeagueSeason,
   insertPlayer,
+  insertPressSource,
   insertUnmappedPlayer,
   leaguePlayerId,
   setOwnerParam,
@@ -32,14 +37,26 @@ import { addPlayerIn } from './addition';
 
 import type { Addition, AdditionRefusal, AdditionSaved } from './addition';
 import type { Database } from '@/lib/db';
+import type { reprefilterForPlayer as ReprefilterForPlayer } from '@/lib/detection';
 import type { PlayerStatus } from '@/lib/players';
 import type { DirectoryEntry, StatsSourceAccess } from '@/lib/stats-source';
 
-// The source is the shared fake, which covers 2024-25 on, until a test says otherwise.
+// The source is the shared fake, which covers 2024-25 on, until a test says otherwise; the
+// real re-prefilter is watched. Both doubles are hoisted, so that the addition loaded afresh
+// under a lot switch imports them too.
+const doubles = vi.hoisted(() => ({
+  statsSource: vi.fn(),
+  reprefilterForPlayer: vi.fn<typeof ReprefilterForPlayer>(),
+}));
 vi.mock(import('@/lib/stats-source'), async (importOriginal) => ({
   ...(await importOriginal()),
-  statsSource: vi.fn(),
+  statsSource: doubles.statsSource,
 }));
+vi.mock(import('@/lib/detection'), async (importOriginal) => {
+  const actual = await importOriginal();
+  doubles.reprefilterForPlayer.mockImplementation(actual.reprefilterForPlayer);
+  return { ...actual, reprefilterForPlayer: doubles.reprefilterForPlayer };
+});
 
 // Wednesday 25 November 2026, 10:30 Paris time.
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
@@ -48,6 +65,7 @@ const SEASON = '2025-26';
 const SEASON_NOT_COVERED = '2023-24';
 const MAXIMUM = 30;
 const AN_ID: unknown = expect.any(Number);
+const YESTERDAY = new Date(AT - 86_400_000);
 // The player added, an identity of the directory that nobody follows, and his team.
 const IDENTITY = 'p04';
 const NAME = 'Corwin Ashgrove';
@@ -192,11 +210,100 @@ async function follow(db: Database, count: number, status: 'active' | 'paused') 
 const countOf = async (db: Database, status: PlayerStatus) =>
   db.$count(followedPlayers, eq(followedPlayers.status, status));
 
+/** An article that cites the player to add, left not relevant the day before. */
+async function leftNotRelevant(db: Database): Promise<number> {
+  const source = await insertPressSource(db);
+  const article = await insertArticle(db, {
+    pressSourceId: source.id,
+    overrides: {
+      title: `${NAME} returns`,
+      processingStatus: 'not_relevant',
+      notRelevantReasons: ['no_followed_player'],
+      retentionClockStartedAt: YESTERDAY,
+      retainedPublishedAt: YESTERDAY,
+      firstCollectedAt: YESTERDAY,
+    },
+  });
+  return article.id;
+}
+
+/** The article `articleId`: its state and its parts. */
+async function articleOf(db: Database, articleId: number) {
+  const [row] = await db
+    .select({ status: articles.processingStatus })
+    .from(articles)
+    .where(eq(articles.id, articleId));
+  const parts = await db
+    .select({
+      playerId: articleParts.playerId,
+      status: articleParts.status,
+      queueEntryKind: articleParts.queueEntryKind,
+    })
+    .from(articleParts)
+    .where(eq(articleParts.articleId, articleId));
+  return { status: row?.status, parts };
+}
+
+/** Saves `addition` with the file under test loaded afresh under the lot switch at `lot`. */
+async function saveAt(lot: '1' | '2', addition: Addition) {
+  vi.resetModules();
+  vi.stubEnv('EGOSCOPE_LOT', lot);
+  const loaded = await import('./addition');
+  return transaction(async (tx) => loaded.addPlayerIn(tx, addition));
+}
+
 describe('addPlayerIn', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   beforeEach(() => {
     onTestFinished(installFakeClock(fixedClock(AT)));
     const access: StatsSourceAccess = { ok: true, source: createFakeStatsSource() };
     vi.mocked(statsSource).mockReturnValue(access);
+    doubles.reprefilterForPlayer.mockClear();
+  });
+
+  it('[JOU-09] [DET-07] while Lot 2 is active, queues for the player added the recent article left not relevant that cites him', async () => {
+    const db = await withDirectory();
+    const articleId = await leftNotRelevant(db);
+
+    const answer = await saveAt('2', await additionOf(db, IDENTITY));
+
+    const [player] = await db.select({ id: followedPlayers.id }).from(followedPlayers);
+    expect(answer).toMatchObject({ ok: true, value: { playerId: player?.id } });
+    expect(doubles.reprefilterForPlayer.mock.calls.map((call) => call.slice(1))).toStrictEqual([
+      [player?.id],
+    ]);
+    await expect(articleOf(db, articleId)).resolves.toStrictEqual({
+      status: 'awaiting_classification',
+      parts: [
+        { playerId: player?.id, status: 'pending', queueEntryKind: 'automatic_reclassification' },
+      ],
+    });
+  });
+
+  it('[JOU-09] [DET-07] while Lot 1 is active, adds him without reading anything again, on an article that cites him', async () => {
+    const db = await withDirectory();
+    const articleId = await leftNotRelevant(db);
+
+    const answer = await saveAt('1', await additionOf(db, IDENTITY));
+
+    expect(answer).toMatchObject({ ok: true });
+    expect(doubles.reprefilterForPlayer).toHaveBeenCalledTimes(0);
+    await expect(articleOf(db, articleId)).resolves.toStrictEqual({
+      status: 'not_relevant',
+      parts: [],
+    });
+  });
+
+  it('[JOU-09] [DET-07] refuses the whole addition when the re-prefilter refuses, so that nothing is kept', async () => {
+    const db = await withDirectory();
+    await leftNotRelevant(db);
+    doubles.reprefilterForPlayer.mockResolvedValueOnce(err('article_not_found'));
+    const addition = await additionOf(db, IDENTITY);
+    const before = await everyRow(db);
+
+    const answer = await saveAt('2', addition);
+
+    expect(answer).toStrictEqual(refused('article_not_found'));
+    expect(await everyRow(db)).toStrictEqual(before);
   });
 
   it('[JOU-07] [JOU-10] writes the player with his identity confirmed, and says to run the derivation, then the fetch of his season', async () => {

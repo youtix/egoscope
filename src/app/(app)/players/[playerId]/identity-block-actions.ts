@@ -7,15 +7,17 @@ import { z } from 'zod';
 import { requireSession } from '@/lib/auth';
 import { cancelRequestToDo } from '@/lib/backtests';
 import { transaction } from '@/lib/db';
-import { paths } from '@/lib/navigation';
+import { reprefilterForPlayer } from '@/lib/detection';
+import { isLotActive, paths } from '@/lib/navigation';
 import { pause, reactivate, withdraw } from '@/lib/players';
-import { toActionState } from '@/lib/result';
+import { mapResult, toActionState } from '@/lib/result';
 import { formatCount, sentence } from '@/lib/wording';
 
 import { NO_REASON, REASON_FIELD, STATUS_REASONS } from './status-fields';
 
 import type { StatusState } from './status-fields';
 import type { ReadyError, SessionRefusal } from '@/lib/auth';
+import type { ArticleStatusRefusal } from '@/lib/collection';
 import type { DatabaseError, Transaction } from '@/lib/db';
 import type { PlayerDetail, ReactivationRefusal, StatusChange, StatusRefusal } from '@/lib/players';
 import type { ChangedElsewhere, FailureMessage, Result } from '@/lib/result';
@@ -24,15 +26,18 @@ import type { Route } from 'next';
 // The posted reason: one of the closed list, or none (JOU-15, CL-JOU-12).
 const POSTED_REASON = z.union([z.literal(NO_REASON), z.enum(STATUS_REASONS)]);
 
+/** Why a change writes nothing: the player's status refuses it, or the re-prefilter after it. */
+type ChangeRefusal = ReactivationRefusal | ArticleStatusRefusal;
+
 /** A refusal of a status change, other than a change made elsewhere. */
-type Refusal = Exclude<ReactivationRefusal, ChangedElsewhere<PlayerDetail>> | DatabaseError;
+type Refusal = Exclude<ChangeRefusal, ChangedElsewhere<PlayerDetail>> | DatabaseError;
 
 /** A status change of `playerId` in the caller's transaction, with what the owner confirmed. */
 type Change = (
   tx: Transaction,
   playerId: string,
   change: StatusChange,
-) => Promise<Result<undefined, ReactivationRefusal>>;
+) => Promise<Result<undefined, ChangeRefusal>>;
 
 /** Sends a device without an open session to the login, or to the choice of its password. */
 function refusedSession(refusal: ReadyError | SessionRefusal): never {
@@ -45,6 +50,10 @@ function refusedSession(refusal: ReadyError | SessionRefusal): never {
 
 /** What a refused status change tells the owner, in one sentence (JOU-05, CL-IHM-19). */
 function refusalMessage(refusal: Refusal): FailureMessage {
+  // The re-prefilter of a reactivation refused, and the change was rolled back with it.
+  if (typeof refusal === 'string') {
+    return { message: sentence('players.statusNotSaved') };
+  }
   switch (refusal.kind) {
     case 'maximum_reached': {
       return {
@@ -86,6 +95,22 @@ async function withdrawAndCancel(
     await cancelRequestToDo(tx, playerId, 'player_withdrawn');
   }
   return withdrawn;
+}
+
+/**
+ * Reactivates `playerId` in `tx`, then, while Lot 2 is active, reads the recent kept
+ * articles again for him (module map section 1.7, DET-07, JOU-20): a refused reactivation
+ * reads nothing, and a refused re-prefilter is rolled back with the reactivation.
+ */
+async function reactivateAndReprefilter(
+  tx: Transaction,
+  playerId: string,
+  change: StatusChange,
+): Promise<Result<undefined, ChangeRefusal>> {
+  const reactivated = await reactivate(tx, playerId, change);
+  return reactivated.ok && isLotActive(2)
+    ? mapResult(await reprefilterForPlayer(tx, playerId), () => undefined)
+    : reactivated;
 }
 
 /**
@@ -149,15 +174,17 @@ export async function withdrawPlayerAction(
 }
 
 /**
- * Reactivates the paused or withdrawn player `playerId` (JOU-15, JOU-20, JOU-27) through
- * `players.reactivate`, refused beyond the maximum with its ways out (JOU-05), with the
- * optional reason that the form posts (CL-JOU-12) and the version it showed (CL-IHM-18),
- * once the session is checked. No derivation request (CL-TAX-19).
+ * Reactivates the paused or withdrawn player `playerId` (JOU-15, JOU-20, JOU-27, DET-07), the
+ * composed action of module map section 1.7: `players.reactivate`, refused beyond the maximum
+ * with its ways out (JOU-05), then, while Lot 2 is active, `detection.reprefilterForPlayer`,
+ * in one transaction, so that a refusal of either changes nothing. With the optional reason
+ * that the form posts (CL-JOU-12) and the version it showed (CL-IHM-18), once the session is
+ * checked. No derivation request (CL-TAX-19).
  */
 export async function reactivatePlayerAction(
   playerId: string,
   previous: StatusState,
   formData: FormData,
 ): Promise<StatusState> {
-  return changeStatus({ playerId, change: reactivate }, previous, formData);
+  return changeStatus({ playerId, change: reactivateAndReprefilter }, previous, formData);
 }
