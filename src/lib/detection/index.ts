@@ -81,9 +81,13 @@ export { qualityIndicators } from './quality-indicators';
 export type { DismissalCount, ModelIndicators } from './quality-indicators';
 // queries.ts: notRelevant, articleFate, instructions, detectedEvents, detectedEventDetail, previewDismissal, previewOwnerClassification
 // instructions sits in queries.ts, detectedEvents and detectedEventDetail in
-// detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size
+// detected-events.ts, articleFate and notRelevant in article-fate.ts, split for their size,
+// and detectedEventChoices, what the list of the events is filtered by, in
+// detected-event-choices.ts
 export { instructions } from './queries';
 export type { DetectionListPage, ModelInstructions } from './queries';
+export { detectedEventChoices } from './detected-event-choices';
+export type { DetectedEventChoice, DetectedEventChoices } from './detected-event-choices';
 export { detectedEventDetail, detectedEvents } from './detected-events';
 export type {
   AttachedArticle,

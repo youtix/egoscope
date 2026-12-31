@@ -85,6 +85,8 @@ export type DetectedEventLine = Readonly<{
   sheet: SheetOfEvent | null;
   requests: readonly Readonly<{ id: number; reference: string }>[];
   caseStatus: CaseStatus | null;
+  /** The version of the event, which a later save of it sends back (CL-IHM-18). */
+  rowVersion: number;
 }>;
 
 /** An article attached to the event, with the result that attached it (DET-53, CA-DET-31). */
@@ -122,6 +124,7 @@ const lineColumns = {
   status: sql<DetectedEventLine['status']>`${events.detectedStatus}`,
   classificationOrigin: sql<ClassificationOrigin>`${events.classificationOrigin}`,
   createdAt: events.createdAt,
+  rowVersion: events.rowVersion,
   dismissalReason: events.dismissalReason,
   dismissedAt: events.dismissedAt,
   detectionConfidence: events.detectionConfidence,
@@ -266,6 +269,7 @@ async function lineOf(db: Reader, row: LineRow, extras: PageExtras): Promise<Det
     sheet,
     requests: (extras.requests.get(row.id) ?? []).map(({ id, reference }) => ({ id, reference })),
     caseStatus: caseLine === null ? null : caseLine.status,
+    rowVersion: row.rowVersion,
   };
 }
 

@@ -271,8 +271,8 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
     });
   });
 
-  it('[IHM-32] reads the sheet and the requests each event triggered and its case status', async () => {
-    const event = await detected({ detectionConfidence: 85 });
+  it('[IHM-32] [CL-IHM-18] reads the sheet and the requests each event triggered and its case status', async () => {
+    const event = await detected({ detectionConfidence: 85, rowVersion: 3 });
     await attach(event, { publishedAt: REFERENCE, isReference: true });
     await inCase(event);
     await insertEventMark(db, { playerEventId: event });
@@ -319,6 +319,7 @@ describe('the reads of the detected events', { timeout: DATABASE_TEST_TIMEOUT_MS
         { id: second.id, reference: second.reference },
       ],
       caseStatus: 'awaiting_game',
+      rowVersion: 3,
     });
     expect(page.items.find(({ id }) => id === other)).toMatchObject({
       mainSource: null,
