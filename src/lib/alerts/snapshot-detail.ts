@@ -2,8 +2,10 @@
 // ALE-19, CL-ALE-09, CL-ALE-27): a section of a sheet freezes the player's profile and the general
 // trend of its type exactly as the profiles give them in their default view, with the
 // detail that the sheet shows beside their values, or waits for its values while the
-// profile of a player who has none yet is being computed.
+// profile of a player who has none yet is being computed, and is frozen once they enter.
 import 'server-only';
+
+import { eq } from 'drizzle-orm';
 
 import { coverage, coverageWarning, plannedEnds } from '@/lib/backtests';
 import { alertSheetSections, alertSheetSnapshots } from '@/lib/db';
@@ -141,22 +143,74 @@ export type NewSection = Readonly<{
   at: Date;
 }>;
 
+/** What a section freezes once it has its values: its notice, the coverage warning, and its snapshots by its id. */
+type SectionValues = Readonly<{
+  notice: AlertSheetSectionRow['profileStatusNotice'];
+  warning: CoverageWarningKind | null;
+  snapshotsOf: (sectionId: number) => NewAlertSheetSnapshotRow[];
+}>;
+
+/**
+ * What the section of the player's type freezes, as `tx` reads it (ALE-05, ALE-09, ALE-11,
+ * ALE-19, CL-ALE-27): null while it is pending, that is, exactly when the player has no
+ * profile of the type and a recalculation that covers the pair is requested or running;
+ * the default-view profile and trend otherwise, an inconclusive profile included.
+ */
+async function sectionValuesOf(
+  tx: Transaction,
+  { playerId, eventTypeId }: Pick<NewSection, 'playerId' | 'eventTypeId'>,
+): Promise<SectionValues | null> {
+  const profile = await getProfile(tx, { playerId, eventTypeId });
+  if (profile === null && (await isRecalculating(tx, playerId, eventTypeId))) {
+    return null;
+  }
+  const warning = await coverageWarningOf(tx, playerId, eventTypeId);
+  const trend = profile?.trend ?? (await getTrend(tx, { eventTypeId }));
+  return {
+    notice: noticeOf(profile),
+    warning,
+    snapshotsOf: (sectionId) => [
+      ...(profile === null
+        ? []
+        : [profileSnapshotRow(sectionId, profile, warning === 'incomplete_profile')]),
+      ...(trend === null ? [] : [trendSnapshotRow(sectionId, trend)]),
+    ],
+  };
+}
+
+/** The columns of a section whose values enter at `at` (ALE-05, ALE-19). */
+function frozenColumnsOf({ notice }: SectionValues, at: Date) {
+  return { profileState: 'frozen', frozenAt: at, profileStatusNotice: notice } as const;
+}
+
+/** Writes the snapshots that the section `sectionId` freezes, none without a profile nor a trend. */
+async function insertSnapshots(
+  tx: Transaction,
+  sectionId: number,
+  values: SectionValues,
+): Promise<void> {
+  const rows = values.snapshotsOf(sectionId);
+  if (rows.length > 0) {
+    await tx.insert(alertSheetSnapshots).values(rows);
+  }
+}
+
 /**
  * Writes the section `section` and freezes it at its instant (ALE-05, ALE-09, ALE-11,
  * ALE-13, ALE-14, ALE-19, CL-ALE-27): pending exactly when the player has no profile of the
  * type and a recalculation is requested or running, with no snapshot until its values enter;
  * frozen otherwise, with the default-view profile and trend read in `tx`, an inconclusive
- * profile included, "type not covered" from his coverage and the notice that noticeOf gives.
- * Gives the section's id and state.
+ * profile included, and the notice that noticeOf gives; "type not covered" from his coverage
+ * in both cases. Gives the section's id and state.
  */
 export async function freezeSection(
   tx: Transaction,
   section: NewSection,
 ): Promise<Pick<AlertSheetSectionRow, 'id' | 'profileState'>> {
   const { playerId, eventTypeId, at } = section;
-  const profile = await getProfile(tx, { playerId, eventTypeId });
-  const isPending = profile === null && (await isRecalculating(tx, playerId, eventTypeId));
-  const warning = await coverageWarningOf(tx, playerId, eventTypeId);
+  const values = await sectionValuesOf(tx, section);
+  const warning =
+    values === null ? await coverageWarningOf(tx, playerId, eventTypeId) : values.warning;
   const written = await tx
     .insert(alertSheetSections)
     .values({
@@ -164,25 +218,45 @@ export async function freezeSection(
       kind: section.kind,
       eventTypeId,
       addedAt: at,
-      profileState: isPending ? 'pending' : 'frozen',
-      frozenAt: isPending ? null : at,
-      profileStatusNotice: isPending ? null : noticeOf(profile),
+      ...(values === null ? { profileState: 'pending' } : frozenColumnsOf(values, at)),
       typeNotCovered: warning === 'type_not_covered',
     })
     .returning({ id: alertSheetSections.id, profileState: alertSheetSections.profileState });
-  const trend = isPending ? null : (profile?.trend ?? (await getTrend(tx, { eventTypeId })));
-  const rows = written.flatMap(({ id }) => [
-    ...(profile === null
-      ? []
-      : [profileSnapshotRow(id, profile, warning === 'incomplete_profile')]),
-    ...(trend === null ? [] : [trendSnapshotRow(id, trend)]),
-  ]);
-  if (rows.length > 0) {
-    await tx.insert(alertSheetSnapshots).values(rows);
-  }
   const [frozen] = written;
   if (frozen === undefined) {
     throw new Error('The section written is missing');
   }
+  if (values !== null) {
+    await insertSnapshots(tx, frozen.id, values);
+  }
   return frozen;
+}
+
+/**
+ * Freezes at `at` the section `sectionId`, written pending, once its values exist (ALE-05,
+ * ALE-09, ALE-19, CL-ALE-27): its state, instant and notice, with the snapshots that
+ * freezeSection would copy, while its instant of addition, its kind and "type not covered"
+ * stay as written. Gives whether the values entered, writing nothing while the section stays
+ * pending. The caller gives a pending section, picked under the lock of the sheet's row, and
+ * holds the row of the player.
+ */
+export async function didCompleteSection(
+  tx: Transaction,
+  {
+    sectionId,
+    eventTypeId,
+    playerId,
+    at,
+  }: Readonly<{ sectionId: number; eventTypeId: string; playerId: string; at: Date }>,
+): Promise<boolean> {
+  const values = await sectionValuesOf(tx, { playerId, eventTypeId });
+  if (values === null) {
+    return false;
+  }
+  await tx
+    .update(alertSheetSections)
+    .set(frozenColumnsOf(values, at))
+    .where(eq(alertSheetSections.id, sectionId));
+  await insertSnapshots(tx, sectionId, values);
+  return true;
 }
