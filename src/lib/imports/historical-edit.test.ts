@@ -520,6 +520,7 @@ describe('historical corrections', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => 
         ['reference_date', { publicDate: day('2024-11-21') }],
         ['description', { description: 'Another description.' }],
         ['sources', { sources: [typedSource(NEW_LINK, '2024-11-20')] }],
+        ['sources', { addedSource: typedSource(NEW_LINK, '2024-11-20') }],
         ['research_confidence', { researchConfidence: 'low' }],
         ['unverified_note', { unverifiedNote: 'A note.' }],
       ];
