@@ -9,6 +9,7 @@ import 'server-only';
 
 import { is, TransactionRollbackError } from 'drizzle-orm';
 
+import { lockPlayerOfEvent } from '@/lib/players';
 import { err, ok } from '@/lib/result';
 
 import { eraseWithScope } from './erase-scope';
@@ -75,7 +76,8 @@ export async function deleteSentMessagesWith(
 
 /**
  * The erasure of a withdrawal in one transaction of `db`, rolled back whole when it
- * refuses (CL-DSN-16): `eraseWithScope` leaves the rollback to its caller.
+ * refuses (CL-DSN-16): `eraseWithScope` leaves to its caller the rollback, and the lock of
+ * the player's row, taken here before the event's.
  */
 async function eraseWithdrawn(
   db: Database,
@@ -85,6 +87,7 @@ async function eraseWithdrawn(
   let refusal: Err<ScopeRefusal> | undefined;
   try {
     return await db.transaction(async (tx) => {
+      await lockPlayerOfEvent(tx, eventId);
       const erased = await eraseWithScope(tx, eventId, run);
       if (!erased.ok) {
         refusal = erased;
@@ -171,7 +174,10 @@ export async function deleteSentMessagesAbout(
  * Telegram request: its caller ran its own Telegram step first, but for a restore. A
  * refusal, an event that is gone or a sent message that the caller's step did not read,
  * leaves the caller to roll `tx` back, and in the second case to start again at its
- * committed step (CL-TEL-09). A caller that erases several events in one transaction locks
+ * committed step (CL-TEL-09). The caller holds the row of the event's player, except the
+ * re-application of the withdrawals after a restore, which runs alone and locks only the
+ * event rows first; this erasure takes no lock on the player, and locks the event's row
+ * next, then its case's. A caller that erases several events in one transaction locks
  * all their event rows, in ascending id, before it erases the first: this erasure locks a
  * case row, and a case row held while waiting for an event row would deadlock with a
  * one-event erasure of the same case (sensitive-data.md section 2.1, lock order).
