@@ -7,17 +7,21 @@ import { paths } from '@/lib/navigation';
 import { getUiSetting } from '@/lib/params';
 import { sentence } from '@/lib/wording';
 
+import { lot2GuideSteps } from './first-launch-steps-lot2';
+
 import type { Database } from '@/lib/db';
 import type { Route } from 'next';
 
-/** The steps of the getting-started guide in Lot 1, in the order they are done (IHM-53). */
+/** The steps of the getting-started guide, in the order they are done (IHM-53). */
 export type GuideStepKey =
   | 'install-app'
   | 'validate-type'
   | 'add-player'
   | 'request-backtest'
   | 'save-result'
-  | 'view-profile';
+  | 'view-profile'
+  | 'link-telegram'
+  | 'check-press-sources';
 
 /** Where a step leads: its screen, or why it cannot be opened yet (CA-IHM-13). */
 export type GuideStepAccess =
@@ -158,12 +162,13 @@ function profileAccess(profile: GuideHref | undefined, isResultSaved: boolean): 
 }
 
 /**
- * The six steps of the getting-started guide of Lot 1, each checked by stored data alone
- * (the validated research types, the followed players, the requests, the interface setting
- * `firstProfileViewedAt`), never by hand, and each leading to its screen or saying why not
- * yet (IHM-53, CA-IHM-13, CL-IHM-28). The first, installing the app, is optional and blocks
- * none: only this device can tell that it is done, so it carries no answer. A withdrawn
- * player counts for no step.
+ * The steps of the getting-started guide, six in Lot 1 and two more in Lot 2, each checked by
+ * stored data alone (the validated research types, the followed players, the requests, the
+ * interface setting `firstProfileViewedAt`, and in Lot 2 the Telegram link and the press
+ * sources), never by hand, and each leading to its screen or saying why not yet (IHM-53,
+ * CA-IHM-13, CL-IHM-28). The first, installing the app, is optional and blocks none: only
+ * this device can tell that it is done, so it carries no answer. A withdrawn player counts
+ * for no step.
  */
 export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
   const [hasType, playerId, requests, profile, firstViewed] = await Promise.all([
@@ -214,5 +219,6 @@ export async function guideSteps(db: Database): Promise<readonly GuideStep[]> {
     },
     // --- Slot: the two steps of Lot 2, "Link Telegram" and "Check the press sources" (IHM-53),
     // which UI-home-lot2 adds, each shown only while EGOSCOPE_LOT is 2 ---
+    ...(await lot2GuideSteps(db)),
   ];
 }

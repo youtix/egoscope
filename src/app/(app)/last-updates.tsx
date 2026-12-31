@@ -7,6 +7,7 @@ import { formatInstant } from '@/lib/time';
 import { DefinitionList } from '@/lib/ui';
 import { sentence } from '@/lib/wording';
 
+import { lastDetection } from './last-detection';
 import { RefreshButton } from './refresh-button';
 
 import type { EpochMs } from '@/lib/time';
@@ -41,6 +42,7 @@ export async function LastUpdates(): Promise<ReactNode> {
             details: lastUpdateText(updatedAt, zone),
           },
           // --- Slot: the last detection (Lot 2) ---
+          ...(await lastDetection(db, zone)),
         ]}
       />
       <RefreshButton />

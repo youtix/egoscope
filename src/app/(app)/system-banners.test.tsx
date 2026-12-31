@@ -108,6 +108,26 @@ describe('SystemBanners', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     await expect(shown()).resolves.toBeEmptyDOMElement();
   });
 
+  it('[IHM-19] [TEL-25] shows the Telegram banners of Lot 2 after the two others', async () => {
+    await setOwnerParam(db, 'notifications.enabled', false);
+    browserWorker(true);
+    harness.deviceTimeZone.mockReturnValue('America/New_York');
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    vi.resetModules();
+    const { SystemBanners: Lot2Banners } = await import('./system-banners');
+
+    render(await Lot2Banners());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(banners()).toStrictEqual([
+      NEW_VERSION,
+      OFFER,
+      'Notifications are paused: nothing is sent to Telegram.Open the notification settings',
+    ]);
+  });
+
   it('[IHM-19] leaves a server without a database to the error screen', async () => {
     harness.getDb.mockResolvedValue({ ok: false, error: { kind: 'database-not-configured' } });
 

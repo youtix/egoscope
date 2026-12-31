@@ -100,6 +100,30 @@ describe('FirstLaunch', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     }).not.toThrow();
   });
 
+  it('[IHM-53] lists "Link Telegram" and "Check the press sources" after the six others on a Lot 2 server', async () => {
+    await servedDatabase();
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    vi.resetModules();
+    const { FirstLaunch: Lot2FirstLaunch } = await import('./first-launch');
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    render(await Lot2FirstLaunch());
+
+    expect(
+      screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')]),
+    ).toStrictEqual([
+      [STEP_LABELS[0], '/help'],
+      [STEP_LABELS[1], '/types'],
+      [STEP_LABELS[2], '/players/new'],
+      ['Link Telegram', '/settings/notifications'],
+      ['Check the press sources', '/collection/sources'],
+    ]);
+  });
+
   it('[IHM-53] leads each open step to its screen, with the first followed player and the request in progress', async () => {
     const db = await servedDatabase();
     await insertEventType(db);
