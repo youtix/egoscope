@@ -5,6 +5,9 @@
  *
  * - A spec takes `test` and `expect` from e2e/fixtures/test.ts, which checks
  *   every page that a test visits for accessibility.
+ * - A file of a folder of sweeps, a helper included, takes them from
+ *   e2e/fixtures/sweep-test.ts, and seeds through its `instance` alone: the tests of a
+ *   worker then share their rows, where those of each test would pile up on the server.
  * - No test is skipped, left to fix or expected to fail, in any form: on `test`,
  *   on `test.describe`, or on a test's info, whatever its name or however it is
  *   reached. Playwright's `no-skipped-test` finds a test's info only as a named
@@ -20,6 +23,31 @@ export const E2E_TEST_IMPORT = {
   importNames: ['test', 'expect'],
   message:
     'Import test and expect from e2e/fixtures/test.ts, which checks every page that a test visits for accessibility.',
+};
+
+const SWEEP_TEST =
+  'Import test and expect from e2e/fixtures/sweep-test.ts, which checks every page that a test visits for accessibility and shares the rows of a worker between its tests: rows of each test pile up on the one server of the sweeps.';
+
+/**
+ * What a file of a folder of sweeps imports from e2e/fixtures/sweep-test.ts instead: the
+ * `test` and `expect` of Playwright and of the other specs, and the seed of an instance of
+ * a test's own. The other names of these files, types above all, stay free.
+ */
+export const E2E_SWEEP_IMPORTS = {
+  paths: [{ ...E2E_TEST_IMPORT, message: SWEEP_TEST }],
+  patterns: [
+    {
+      regex: String.raw`(?:^|/)fixtures/test(?:\.ts)?$`,
+      importNames: ['test', 'expect'],
+      message: SWEEP_TEST,
+    },
+    {
+      regex: String.raw`(?:^|/)fixtures/instances(?:\.ts)?$`,
+      importNames: ['instanceKey', 'seedInstance'],
+      message:
+        'Seed through the `instance` of e2e/fixtures/sweep-test.ts, with a numbered copy for each further row: the tests of a worker share its rows, and rows of each test pile up on the one server of the sweeps.',
+    },
+  ],
 };
 
 /**

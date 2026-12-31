@@ -1,4 +1,4 @@
-import { expect, test } from '../fixtures/test';
+import { expect, test } from '../fixtures/sweep-test';
 import { MISSING_ITEM, openUnknown, visit, WATCHED_ASSERTION_MS } from './crawl';
 import { LOT_1_ROUTES, LOT_2_ROUTES, OBJECT_ROUTES } from './routes';
 
@@ -10,22 +10,31 @@ const NOT_FOUND = 404;
 const TEN_MINUTES = '10:00';
 // A hermetic control that changes nothing, whose request closes the ten minutes.
 const PING = '/api/test/ping';
+// The device's check that it has a connection, as the app opens (IHM-04).
+const HEALTH = '/api/health';
+// The scenario that sets the page size of the lists to ten and writes eleven players, each with a
+// request to do, so that the players and the requests have a second page.
+const WORLD = 'interface-lot1-world';
+// Where the files of the build are served. They carry no data, and the router loads the scripts of
+// a screen after it has prefetched it, without a prefetch header: no timer of the app asks them.
+const BUILD_FILES = '/_next/static/';
 // The accessibility watch reads a long screen several times in its test: the parameters, and Home,
-// whose to-do list proposes every type that the sweeps seed for each player that they seed. Three
-// times Playwright's thirty seconds.
+// which shows its whole to-do list. Three times Playwright's thirty seconds.
 const ROUTE_TEST_MS = 90_000;
 // The headers that mark the router's prefetch of a linked screen, or of one of its segments,
 // which no timer starts.
 const PREFETCH_HEADERS = ['next-router-prefetch', 'next-router-segment-prefetch'];
 // The entries of the Lot 1 navigation bar; Home also carries the number of items to do (IHM-20).
-const BAR = [/^Home\b/u, 'Players', 'Types', 'More'];
+const HOME_ENTRY = /^Home\b/u;
+const BAR = [HOME_ENTRY, 'Players', 'Types', 'More'];
 // The six sections that the to-do list of Home may hold in Lot 1 (IHM-20).
 const TO_DO_SECTION =
   /^(?:Backtest requests to do|Proposed supplementary requests|Incidents|Players|Proposed types|Events and cases to review)$/u;
 
 const HOME: Lot1Route = { name: 'home', heading: 'Home', address: '/' };
-// The route whose address the documents of the visit's own tests take.
+// The route whose address the small documents of the tests of the checks take, and its title.
 const HELP: Lot1Route = { name: 'help', heading: 'Help', address: '/help' };
+const TITLE = '<header><h1>Help</h1></header>';
 
 const isPrefetch = (request: Request): boolean => {
   const names = new Set(Object.keys(request.headers()));
@@ -33,25 +42,32 @@ const isPrefetch = (request: Request): boolean => {
 };
 
 /**
- * The paths that the page asks the server for while `time` of its clock passes, prefetches left
- * out, then that of a request of the test's own: the browser reports a request some time after
- * the page sends it, in their order, so once this one is answered none before it is missing.
+ * The paths that the page asks the server for while ten minutes of its clock pass, prefetches and
+ * files of the build left out, then that of a request of the test's own: the browser reports a
+ * request some time after the page sends it, in their order, so once this one is answered none
+ * before it is missing.
  */
-async function askedDuring(page: Page, time: string): Promise<readonly string[]> {
+async function askedInTenMinutes(page: Page): Promise<readonly string[]> {
   const asked: Request[] = [];
   page.on('request', (request) => {
     asked.push(request);
   });
-  await page.clock.runFor(time);
+  await page.clock.runFor(TEN_MINUTES);
   await page.evaluate(async (address) => {
     await fetch(address);
   }, PING);
   return asked
     .filter((request) => !isPrefetch(request))
-    .map((request) => new URL(request.url()).pathname);
+    .map((request) => new URL(request.url()).pathname)
+    .filter((path) => !path.startsWith(BUILD_FILES));
 }
 
-const barLinks = (page: Page) => page.getByRole('navigation').getByRole('link');
+/** The links of the navigation bar: the link to Home tells it from the pager of a list. */
+const barLinks = (page: Page) =>
+  page
+    .getByRole('navigation')
+    .filter({ has: page.getByRole('link', { name: HOME_ENTRY }) })
+    .getByRole('link');
 
 /** Serves, at the address of Help, a document whose `<main>` holds `main`, then runs `script`. */
 async function serve(page: Page, main: string, script = ''): Promise<void> {
@@ -66,6 +82,11 @@ async function serve(page: Page, main: string, script = ''): Promise<void> {
 test.describe('the Lot 1 routes', () => {
   test.describe.configure({ timeout: ROUTE_TEST_MS });
 
+  test.beforeAll(async ({ request }) => {
+    const answer = await request.post('/api/test/seed', { data: { scenarios: [WORLD] } });
+    expect(answer.ok()).toBe(true);
+  });
+
   for (const route of LOT_1_ROUTES) {
     test(`[IHM-64] [IHM-04] shows the built screen "${route.heading}" at ${route.address}, inside the Lot 1 navigation, and asks the server nothing for ten minutes`, async ({
       page,
@@ -74,14 +95,14 @@ test.describe('the Lot 1 routes', () => {
       await page.clock.install();
       // The contact as the app opens, which no timer starts (IHM-04).
       const contacted = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === '/api/health',
+        (response) => new URL(response.url()).pathname === HEALTH,
       );
       const { address, kind } = await visit(page, instance.seed, route);
       expect(kind, `${address} still shows a placeholder`).toBe('built');
       await contacted;
       await expect(barLinks(page)).toHaveText(BAR, { timeout: WATCHED_ASSERTION_MS });
 
-      expect(await askedDuring(page, TEN_MINUTES)).toStrictEqual([PING]);
+      expect(await askedInTenMinutes(page)).toStrictEqual([PING]);
     });
   }
 });
@@ -186,9 +207,28 @@ test.describe('an identifier that matches nothing', () => {
   }
 });
 
-test.describe('the visit', () => {
-  const TITLE = '<header><h1>Help</h1></header>';
+test.describe('the ten minutes', () => {
+  test('[IHM-64] [IHM-04] report each request that a timer makes, and no file of the build', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await serve(
+      page,
+      TITLE,
+      `setInterval(() => fetch('${HEALTH}'), 4 * 60 * 1000);
+      setTimeout(() => {
+        const script = document.createElement('script');
+        script.src = '${BUILD_FILES}chunks/linked-screen.js';
+        document.head.append(script);
+      }, 60 * 1000);`,
+    );
+    await page.goto(HELP.address);
 
+    expect(await askedInTenMinutes(page)).toStrictEqual([HEALTH, HEALTH, PING]);
+  });
+});
+
+test.describe('the visit', () => {
   test('takes a header that holds its title alone for a placeholder, and names it in the report', async ({
     page,
     instance,

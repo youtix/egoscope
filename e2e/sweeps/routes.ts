@@ -40,7 +40,10 @@ const UNKNOWN: Identifiers = {
   entry: NO_ROW,
 };
 
-/** The `seed` of the `instance` fixture: writes a per-caller scenario under the test's key. */
+/**
+ * The `seed` of the `instance` fixture of the sweeps: writes a per-caller scenario once for the
+ * worker, and gives every later test the same answer.
+ */
 export type Seed = <Name extends InstanceName>(name: Name) => Promise<InstanceAnswer<Name>>;
 
 /** An address, and the name of the builder of `paths` that gives it. */
@@ -54,7 +57,7 @@ export type ObjectRoute = Lot1Route &
   Readonly<{
     /** The address of an object that does not exist. */
     unknownAddress: string;
-    /** Seeds an object, once per test, and gives the address that shows it. */
+    /** Seeds an object, once per worker, and gives the address that shows it. */
     seededAddress: (seed: Seed) => Promise<string>;
   }>;
 

@@ -38,7 +38,7 @@ import tseslint from 'typescript-eslint';
 import { ADDRESS_TABLES } from './scripts/eslint-address-tables';
 import { DOCUMENT_TITLE_SYNTAX } from './scripts/eslint-document-title';
 import { LIBRARY_GAPS } from './scripts/eslint-library-gaps';
-import { E2E_SYNTAX, E2E_TEST_IMPORT } from './scripts/eslint-playwright';
+import { E2E_SWEEP_IMPORTS, E2E_SYNTAX, E2E_TEST_IMPORT } from './scripts/eslint-playwright';
 import { egoscopePlugin } from './scripts/eslint-plugin';
 import { SCREEN_PARTS_SYNTAX } from './scripts/eslint-screen-parts';
 import { testSupportZone } from './scripts/eslint-test-support';
@@ -89,6 +89,8 @@ const SCRIPT_FILES = [`scripts/**/*.${TS}`];
 // End-to-end specs and their helpers, which live in e2e/, outside src/ (structure check).
 const E2E_FILES = [`e2e/**/*.${TS}`, `**/*.spec.${TS}`];
 const E2E_SPEC_FILES = [`**/*.spec.${TS}`];
+// The sweeps of the interface and their helpers: e2e/sweeps/, and the sweeps of another lot.
+const E2E_SWEEP_FILES = [`e2e/*sweeps/**/*.${TS}`];
 const SRC_FILES = [`src/**/*.${TS}`];
 const PURE_CORE_FILES = [`src/lib/{stats-engine,ai-exchange}/**/*.${TS}`];
 
@@ -1271,6 +1273,14 @@ const composed = defineConfig(
           },
         },
       ],
+    },
+  },
+  {
+    // After the block of the specs, whose restricted imports it replaces and repeats.
+    name: 'egoscope/playwright-sweeps',
+    files: E2E_SWEEP_FILES,
+    rules: {
+      'no-restricted-imports': ['error', E2E_SWEEP_IMPORTS],
     },
   },
 
