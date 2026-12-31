@@ -49,4 +49,10 @@ export type { AlertSheetDetail, SheetSection, SheetUpdate } from './sheet-detail
 export type { SheetEventBlock, SheetOutcome } from './sheet-events';
 export type { RelatedSheet, SubjectNotice } from './sheet-context';
 export type { ExpectedGameEntry, SheetSnapshot } from './sheet-values';
-// erase.ts: eraseEventData, erasePlayerData, erasedWith
+// erase-plan.ts: erasedWith
+export { erasedWith } from './erase-plan';
+export type { ErasedWith } from './erase-plan';
+// erase-plan-rows.ts: lockConcernedSheets
+export { lockConcernedSheets } from './erase-plan-rows';
+// erase-preview.ts: previewErasure
+// erase.ts: eraseEventData, erasePlayerData
