@@ -1,10 +1,15 @@
 import { eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createTestDatabase, followedPlayers } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS, insertPlayer } from '@/lib/testing';
+import { createTestDatabase, events, followedPlayers } from '@/lib/db';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertDetectedEvent,
+  insertEventType,
+  insertPlayer,
+} from '@/lib/testing';
 
-import { lockPlayer, lockPlayers } from './lock';
+import { lockPlayer, lockPlayerOfEvent, lockPlayers } from './lock';
 import { get } from './queries';
 import { declinePauseSuggestion, pause } from './status';
 
@@ -15,6 +20,12 @@ const LOW_ID = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
 const HIGH_ID = 'e4f8c2a0-7d3b-4c19-9a6e-5b2d8f1c3e70';
 const UNKNOWN_ID = '6f1c2a4e-9b7d-4c3a-8e5f-1a2b3c4d5e6f';
 const LOW_NAME = 'Zeke Marlow';
+const UNKNOWN_EVENT_ID = 999_999;
+// The player of an event, read without a lock then with the lock of the event's row.
+const PLAYER_OF_EVENT = 'select "player_id" from "events" where "events"."id" = $1';
+const LOCK_OF_EVENT = `${PLAYER_OF_EVENT} for update`;
+const RELEASED = ['release savepoint sp1'];
+const ROLLED_BACK = ['rollback to savepoint sp1'];
 
 // Each strength with the words of its clause, as the database receives them.
 const STRENGTHS = [
@@ -66,6 +77,19 @@ describe('the lock of followed players’ rows', { timeout: DATABASE_TEST_TIMEOU
       return work(tx);
     });
     return { statements, answer };
+  }
+
+  /**
+   * What `work` sends, each statement with its parameters, but for the two reads of the
+   * player by `lockPlayer` and the changes that the test itself makes to the event.
+   */
+  async function locking(work: (tx: Transaction) => Promise<void>) {
+    const reads = await recorded(async (tx) => get(tx, LOW_ID));
+    const ofThePlayer = new Set(reads.statements.map(({ query }) => query));
+    const { statements } = await recorded(work);
+    return statements
+      .filter(({ query }) => !ofThePlayer.has(query) && !/^(?:update|delete) /u.test(query))
+      .map(({ query, params }) => [query, ...params]);
   }
 
   it.each(STRENGTHS)(
@@ -161,5 +185,102 @@ describe('the lock of followed players’ rows', { timeout: DATABASE_TEST_TIMEOU
 
     expect(statements).toStrictEqual([]);
     expect(answer.map((locked) => [...locked])).toStrictEqual([[], []]);
+  });
+
+  describe('of the player of an event, then of the event', () => {
+    type Change = (tx: Transaction) => Promise<unknown>;
+
+    let eventId: number;
+
+    beforeEach(async () => {
+      await insertEventType(db);
+      ({ id: eventId } = await insertDetectedEvent(db, { playerId: LOW_ID }));
+    }, DATABASE_TEST_TIMEOUT_MS);
+
+    const movedTo =
+      (playerId: string): Change =>
+      async (tx) =>
+        tx.update(events).set({ playerId }).where(eq(events.id, eventId));
+
+    /** Makes one of `changes` just before each savepoint that `tx` opens, then none. */
+    function changeBeforeSavepoints(tx: Transaction, changes: readonly Change[]): void {
+      const begin = tx.transaction.bind(tx);
+      const opening = vi.spyOn(tx, 'transaction');
+      for (const change of changes) {
+        opening.mockImplementationOnce(async (work) => {
+          await change(tx);
+          return begin(work);
+        });
+      }
+    }
+
+    /** The statements of one round that finds the event at `playerId` and ends as `ending` says. */
+    const round = (playerId: string, ending: readonly string[]) => [
+      [PLAYER_OF_EVENT, eventId],
+      ['savepoint sp1'],
+      [lockOfOne('for no key update'), playerId],
+      [LOCK_OF_EVENT, eventId],
+      ending,
+    ];
+
+    it('locks the player for no key update, then the event for update, in a savepoint that it releases', async () => {
+      const statements = await locking(async (tx) => lockPlayerOfEvent(tx, eventId));
+
+      expect(statements).toStrictEqual(round(LOW_ID, RELEASED));
+    });
+
+    it('releases both locks and starts again at the new player when the event changed its player between the two reads', async () => {
+      const statements = await locking(async (tx) => {
+        changeBeforeSavepoints(tx, [movedTo(HIGH_ID)]);
+        await lockPlayerOfEvent(tx, eventId);
+      });
+
+      expect(statements).toStrictEqual([
+        ...round(LOW_ID, ROLLED_BACK),
+        ...round(HIGH_ID, RELEASED),
+      ]);
+    });
+
+    it('throws after three rounds that each found the event at another player, every lock released', async () => {
+      const statements = await locking(async (tx) => {
+        // A fourth round would find the event where it left it, and succeed.
+        changeBeforeSavepoints(tx, [movedTo(HIGH_ID), movedTo(LOW_ID), movedTo(HIGH_ID)]);
+        await expect(lockPlayerOfEvent(tx, eventId)).rejects.toThrow(
+          `Event ${String(eventId)} changed its player in each of 3 attempts to lock it.`,
+        );
+      });
+
+      expect(statements).toStrictEqual([
+        ...round(LOW_ID, ROLLED_BACK),
+        ...round(HIGH_ID, ROLLED_BACK),
+        ...round(LOW_ID, ROLLED_BACK),
+      ]);
+    });
+
+    it('answers after one round for an event deleted between the two reads', async () => {
+      const statements = await locking(async (tx) => {
+        changeBeforeSavepoints(tx, [async () => tx.delete(events).where(eq(events.id, eventId))]);
+        await lockPlayerOfEvent(tx, eventId);
+      });
+
+      expect(statements).toStrictEqual(round(LOW_ID, RELEASED));
+    });
+
+    it('locks nothing for an unknown event', async () => {
+      const statements = await locking(async (tx) => lockPlayerOfEvent(tx, UNKNOWN_EVENT_ID));
+
+      expect(statements).toStrictEqual([[PLAYER_OF_EVENT, UNKNOWN_EVENT_ID]]);
+    });
+
+    it('passes an error of the database through unchanged', async () => {
+      const dropped = new Error('Connection terminated unexpectedly');
+
+      await expect(
+        db.transaction(async (tx) => {
+          vi.spyOn(tx, 'transaction').mockRejectedValueOnce(dropped);
+          await lockPlayerOfEvent(tx, eventId);
+        }),
+      ).rejects.toBe(dropped);
+    });
   });
 });

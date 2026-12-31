@@ -128,7 +128,8 @@ const AFTER_ERASURE: ReadonlyMap<ScopeRun['variant']['kind'], FollowUp> = new Ma
 
 /**
  * The event row of `eventId`, locked before any other row of the erasure, the case row
- * after it (sensitive-data.md section 2.1, lock order), or undefined when it is gone.
+ * after it (sensitive-data.md section 2.1, lock order), or undefined when it is gone. The
+ * player's row comes before both, and `eraseWithScope` says who holds it.
  */
 async function lockedEvent(tx: Transaction, eventId: number): Promise<EventRow | undefined> {
   const [row] = await tx.select().from(events).where(eq(events.id, eventId)).for('update');
@@ -183,6 +184,10 @@ async function eraseLockedEvent(
  * full recalculation; for a player-data deletion, the counter; for a requalification or
  * split erasure, the job of the cases of its player and type, its tally exit `erased`
  * being written with its row (CL-TAX-09); nothing more for a restore's re-application.
+ *
+ * The caller holds the row of the event's player, except the re-application of the
+ * withdrawals after a restore, which runs alone and locks only the event rows first. The
+ * event's row is locked next, then its case's. The function takes no lock on the player.
  */
 export async function eraseWithScope(
   tx: Transaction,
