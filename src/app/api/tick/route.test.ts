@@ -375,4 +375,31 @@ describe('/api/tick', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       dueAt: AT + 60 * MINUTE,
     });
   });
+
+  it('[TRV-13] takes a plan that vanished without an invalidation for a lost write, and opens the database an hour after its last pass', async () => {
+    const { fake, openedAt, tickAt, wakePlan } = await serve();
+
+    await tickAt(0);
+    fake.evict(wakePlan.PLAN_KEY);
+    await tickAt(5);
+    await tickAt(55);
+    await tickAt(60);
+
+    expect(openedAt).toStrictEqual([0, 60]);
+  });
+
+  it('[TRV-13] opens the database for the hour of the mark at most when the plans written after an invalidation are lost, then once an hour', async () => {
+    const { fake, openedAt, tickAt, wakePlan } = await serve();
+
+    await tickAt(0);
+    moveTo(6);
+    await wakePlan.invalidate();
+    for (const minutes of [15, 30, 45, 60, 75, 90, 105, 120]) {
+      // The cache answers that it wrote the pass's plan, and keeps what it held.
+      fake.raceNextWrite(wakePlan.PLAN_KEY);
+      await tickAt(minutes);
+    }
+
+    expect(openedAt).toStrictEqual([0, 15, 30, 45, 60, 120]);
+  });
 });
