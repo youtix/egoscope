@@ -40,7 +40,8 @@ import { eraseEventWithScope } from './withdraw';
 import type { EventErasure, PlayerEraser } from './erase-player';
 import type { UnreadSentMessage } from './erase-scope';
 import type { DeletionOutcome, SentMessage } from './event-lists';
-import type { PlayerDeletionRun, PlayerTelegramDeletion } from './player-data';
+import type { PlayerDeletionRun } from './player-data';
+import type { PlayerTelegramDeletion } from './player-lists';
 import type { Database, Transaction } from '@/lib/db';
 import type { DeleteRowsRefusal, PlayerDetail } from '@/lib/players';
 import type { StatsSource, StatsSourceAccess } from '@/lib/stats-source';
@@ -213,9 +214,6 @@ describe('the refusals of the deletion of a player’s data', () => {
     },
   );
 });
-
-/** An eraser with nothing to erase. */
-const accepting: PlayerEraser = async () => later(ok(undefined));
 
 /** An event's erasure that comes after the deletion of its row, a bug. */
 const deletingFirst: EventErasure = async (tx, eventId, variant) => {
@@ -434,27 +432,6 @@ describe('the deletion of a player’s data', { timeout: DATABASE_TEST_TIMEOUT_M
       deletePlayerDataWith(db, target, { ...NO_LISTS, playerErasers: [refusing] }),
     ).rejects.toThrow('Connection lost');
   });
-
-  it.each([
-    { lot: '1', given: 0 },
-    { lot: '2', given: 1 },
-  ])(
-    '[CL-TEL-09] gives $given entry of each list while the lot is $lot',
-    async ({ lot, given }) => {
-      vi.stubEnv('EGOSCOPE_LOT', lot);
-      vi.resetModules();
-      const { listsInForce } = await import('./player-data');
-      const lists = listsInForce({
-        playerErasers: [accepting],
-        telegramDeletions: [telegram([], [])],
-      });
-
-      expect([lists.playerErasers.length, lists.telegramDeletions.length]).toStrictEqual([
-        given,
-        given,
-      ]);
-    },
-  );
 });
 
 /** A database where the player of the lower identifier is withdrawn, and the other listed by the source. */
