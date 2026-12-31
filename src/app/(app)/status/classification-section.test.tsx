@@ -77,7 +77,10 @@ describe('ClassificationSection', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
   }, DATABASE_TEST_TIMEOUT_MS);
 
   /** An article with a part for each of `sources`, whose classification failed when `failed`. */
-  async function article(sources: readonly string[], { failed = false } = {}): Promise<void> {
+  async function article(
+    sources: readonly Parameters<typeof leaguePlayerId>[0][],
+    { failed = false } = {},
+  ): Promise<void> {
     const { id } = await insertArticle(db, { pressSourceId });
     for (const source of sources) {
       await insertArticlePart(db, {
