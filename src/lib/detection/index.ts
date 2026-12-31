@@ -106,4 +106,5 @@ export type {
   ResultProvenance,
 } from './article-fate';
 // erase.ts: eraseEventData, erasePlayerData, previewErasure
+export { eraseEventData } from './erase';
 // merge.ts is internal to the module (the merge of two detected events, DET-47): nothing of it is exported here.
