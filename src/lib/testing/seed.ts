@@ -18,6 +18,7 @@ import { ownProfiledPlayer } from './instances/own-profiled-player';
 import { ownRemappablePlayer } from './instances/own-remappable-player';
 import { ownRequestToDo } from './instances/own-request-to-do';
 import { ownRequestToEdit } from './instances/own-request-to-edit';
+import { ownTypeOccurrences } from './instances/own-type-occurrences';
 import { ownTypeToEdit } from './instances/own-type-to-edit';
 import { ownTypeToModify } from './instances/own-type-to-modify';
 import { ownTypeToReject } from './instances/own-type-to-reject';
@@ -60,6 +61,7 @@ export const instanceScenarios: ReadonlyMap<string, InstanceScenario<JsonValue>>
   ['own-remappable-player', ownRemappablePlayer],
   ['own-request-to-do', ownRequestToDo],
   ['own-request-to-edit', ownRequestToEdit],
+  ['own-type-occurrences', ownTypeOccurrences],
   ['own-type-to-edit', ownTypeToEdit],
   ['own-type-to-modify', ownTypeToModify],
   ['own-type-to-reject', ownTypeToReject],
