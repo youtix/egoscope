@@ -90,7 +90,8 @@ async function requestOf(context: ComposeContext, fact: FactRow) {
  * A request to do (TEL-09, TEL-21, BKT-18): the player without a backtest and his team, the
  * event of the message, the deadline now and the time left from the composition, and whether
  * the game the message was created for has started. The fact holds while the request is
- * still to do, neither imported nor canceled (TEL-23).
+ * still to do, neither imported nor canceled (TEL-23). For its line in a digest it reads no
+ * event, which the digest's rows carry (CL-TEL-31).
  */
 export async function composeRequest(
   context: ComposeContext,
@@ -100,13 +101,13 @@ export async function composeRequest(
   const { request, player } = read;
   const created = await tipOffOf(context.db, context.message.gameId);
   const hasTipOffPassed = hasStarted(created?.scheduledStartAt, context.now);
-  const { event } = await requestEvent(context);
+  const named = context.isDigestLine ? null : await requestEvent(context);
   return ok({
     data: {
       kind: 'backtest_request_to_do',
       playerName: player.name,
       teamName: player.teamName,
-      event,
+      event: named?.event ?? null,
       deadline: await deadlineOf(context.db, request),
       composedAt: context.now,
       tipOffPassed: hasTipOffPassed,
@@ -162,7 +163,8 @@ async function previousDeadline(
 /**
  * A new event that moves a request's deadline (TEL-09, CL-TEL-18): the event, the new
  * deadline game of the fact and the previous one, and whether the request would take in the
- * event's type. The fact holds while the request is still to do (TEL-23).
+ * event's type. The fact holds while the request is still to do (TEL-23). For its line in a
+ * digest it reads no event, which the digest's rows carry (CL-TEL-31).
  */
 export async function composeDeadlineChanged(
   context: ComposeContext,
@@ -173,17 +175,18 @@ export async function composeDeadlineChanged(
   const gameId = present(fact.deadlineGameId, 'deadline game');
   const deadline = await messageGameOf(context.db, gameId, read.playerId);
   const hasTipOffPassed = hasStarted(deadline.scheduledStartAt, context.now);
-  const { event, eventTypeId } = await requestEvent(context);
+  const named = context.isDigestLine ? null : await requestEvent(context);
   const requested = request.types.filter((type) => type.isRequested);
   return ok({
     data: {
       kind: 'deadline_changed',
       playerName: player.name,
-      event,
+      event: named?.event ?? null,
       deadline,
       composedAt: context.now,
       previousDeadline: await previousDeadline(context.db, fact, request.id),
-      typeNotInRequest: requested.every((type) => type.eventTypeId !== eventTypeId),
+      typeNotInRequest:
+        named !== null && requested.every((type) => type.eventTypeId !== named.eventTypeId),
       tipOffPassed: hasTipOffPassed,
       isUrgent: context.message.isUrgent,
       requestUrl: read.url,
