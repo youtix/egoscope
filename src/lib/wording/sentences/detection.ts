@@ -79,6 +79,17 @@ export const detectionSentences = {
   instructionsFixed:
     "These instructions cannot be changed in the app: they change only with the app's versions.",
   instructionsNotRead: 'The model instructions could not be read: try again in a moment.',
+  // The fields of a dismissal (DET-43): the legend of the closed list of reasons, the
+  // comment with its hint, and what is wrong with either field
+  dismissalReason: 'Reason',
+  dismissalComment: 'Comment',
+  dismissalCommentHint: 'Required for the reason "{reason}", and not kept with any other.',
+  dismissalReasonMissing: 'Choose a reason for the dismissal from the list.',
+  dismissalCommentMissing: 'Write a comment: this reason requires one.',
+  dismissalCommentTooLong:
+    'The comment of the dismissal has {length} characters, more than the maximum of {max}: shorten it.',
+  dismissalCommentQuotationMark:
+    'The comment of the dismissal contains a quotation mark ({character}): remove it.',
   // The detected-events block of the player page (JOU-03, JOU-26, DET-57, DET-43, DET-46,
   // DET-25, DET-32, DET-33, CL-JOU-19, CL-DET-14, CL-DET-15, IHM-56): the label of the
   // exposure indicator with its count and its window, a line's labels and the position of a
