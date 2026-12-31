@@ -24,11 +24,13 @@ import { err, ok } from '@/lib/result';
 import { hasProfileChanged, relatedSheetsOf, subjectNoticesOf } from './sheet-context';
 import { sheetEventsOf, sheetOutcomesOf } from './sheet-events';
 import { expectedGameOf, instant, instantOrNull, snapshotOf } from './sheet-values';
+import { readUpdateDetail } from './update-detail';
 
 import type { RelatedSheet, SubjectNotice, SubjectStates } from './sheet-context';
 import type { SheetEventBlock, SheetOutcome } from './sheet-events';
 import type { ExpectedGameEntry, SheetSnapshot, SheetState, TeamRef } from './sheet-values';
-import type { AlertSheetCaveatRow, AlertSheetSectionRow, AlertSheetUpdateRow } from './types';
+import type { AlertSheetCaveatRow, AlertSheetSectionRow } from './types';
+import type { UpdateDetail } from './update-detail';
 import type { Database, Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { EpochMs } from '@/lib/time';
@@ -70,15 +72,14 @@ type SheetCaveat = Readonly<{
   computedAt: EpochMs;
 }>;
 
-/** One dated entry of the update journal (ALE-20 to ALE-31, CL-ALE-12). */
-type SheetUpdate = Readonly<{
+/** One dated entry of the update journal (ALE-20 to ALE-31, CL-ALE-12), its detail typed by its kind. */
+export type SheetUpdate = Readonly<{
   id: number;
   occurredAt: EpochMs;
-  kind: AlertSheetUpdateRow['kind'];
   playerEventId: number | null;
   sectionId: number | null;
-  detail: unknown;
-}>;
+}> &
+  UpdateDetail;
 
 /**
  * The header's summary, read from the frozen initial section (ALE-07, CL-ALE-07): its
@@ -220,10 +221,9 @@ async function updatesOf(db: Reader, sheetId: number): Promise<readonly SheetUpd
   return rows.map((row) => ({
     id: row.id,
     occurredAt: instant(row.occurredAt),
-    kind: row.kind,
     playerEventId: row.playerEventId,
     sectionId: row.alertSheetSectionId,
-    detail: row.detail,
+    ...readUpdateDetail(row.kind, row.detail),
   }));
 }
 

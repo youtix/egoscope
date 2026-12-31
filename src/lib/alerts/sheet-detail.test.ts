@@ -320,6 +320,14 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         detail: { added: ['small_sample'] },
       },
     });
+    const closed = await insertSheetUpdate(db, {
+      alertSheetId: number,
+      overrides: {
+        kind: 'status_changed',
+        occurredAt: at(2),
+        detail: { from: 'open', to: 'closed' },
+      },
+    });
 
     const { id: otherSheet } = await insertAlertSheet(db, { playerId });
     await insertExpectedGame(db, { alertSheetId: otherSheet, gameId: current });
@@ -384,7 +392,15 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         kind: 'caveats_changed',
         playerEventId: null,
         sectionId: null,
-        detail: { added: ['small_sample'] },
+        detail: null,
+      },
+      {
+        id: closed.id,
+        occurredAt: ms(2),
+        kind: 'status_changed',
+        playerEventId: null,
+        sectionId: null,
+        detail: { from: 'open', to: 'closed' },
       },
       {
         id: late.id,
@@ -392,7 +408,7 @@ describe('one alert sheet in full', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =>
         kind: 'event_added',
         playerEventId: null,
         sectionId: null,
-        detail: {},
+        detail: null,
       },
     ]);
   });
