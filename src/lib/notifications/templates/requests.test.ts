@@ -118,6 +118,29 @@ describe('the messages of a backtest request', () => {
     ]);
   });
 
+  it('[TEL-19] [CL-TEL-31] writes a request to do and a changed deadline composed for a digest line with no event line', () => {
+    expect(backtestRequest({ ...REQUEST, event: null }, PARIS)).toBe(
+      [
+        '<b>Egoscope · Backtest to do — Player B</b>',
+        'Player B (Team Z) has no backtest yet.',
+        `Deadline: expected game ${THURSDAY_TEXT}, in 42 h.`,
+        'The research prompt is ready.',
+        REQUEST_LINK,
+      ].join('\n'),
+    );
+    expect(deadlineChanged({ ...DEADLINE_CHANGED, event: null }, PARIS)).toBe(
+      [
+        '<b>Egoscope · Backtest to do — Player B, deadline changed</b>',
+        'Player B has no backtest yet.',
+        `Deadline: expected game ${WEDNESDAY_TEXT}, in 20 h.`,
+        'Previous deadline: Saturday 21 November 2026, 20:00 Paris time.',
+        'Updating the request would include this type.',
+        'The research prompt is ready.',
+        REQUEST_LINK,
+      ].join('\n'),
+    );
+  });
+
   it('[TEL-09] says that the deadline is unknown when no game is expected', () => {
     expect(linesOf(backtestRequest({ ...REQUEST, deadline: null }, PARIS))[3]).toBe(
       'Deadline: expected game unknown.',

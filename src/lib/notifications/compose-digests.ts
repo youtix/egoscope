@@ -5,11 +5,12 @@
 
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 
-import { games, notificationDailyCounts, notificationMessages } from '@/lib/db';
+import { games, notificationDailyCounts, notificationMessages, taskRuns } from '@/lib/db';
 import { paths } from '@/lib/navigation';
 import { getParam } from '@/lib/params';
-import { err, ok } from '@/lib/result';
+import { ok } from '@/lib/result';
 import { addDays, startOfLocalDay, toEpochMs, toIsoDate } from '@/lib/time';
+import { valueLabel } from '@/lib/wording';
 
 import { instant, present } from './compose-reads';
 import { digestLines } from './restraint';
@@ -179,12 +180,38 @@ async function linesOf(
   return { lines, moreCount };
 }
 
-/** The title of a digest (CL-TEL-11, CL-TEL-12), or null when none can be written. */
+/**
+ * The title of a pass digest of other facts than tracked results (CL-TEL-11): the task and the
+ * start of the first run of its pass, the other runs of which chain to it or are due with it.
+ * Without one, for a digest without a pass or a run purged since, the task that writes the
+ * digests and the instant this one was written.
+ */
+async function passTitle({ db, message }: ComposeContext): Promise<DigestData['title']> {
+  const { passId, createdAt } = message;
+  const runs =
+    passId === null
+      ? []
+      : await db
+          .select({ taskKey: taskRuns.taskKey, startedAt: taskRuns.startedAt })
+          .from(taskRuns)
+          .where(eq(taskRuns.passId, passId))
+          .orderBy(asc(taskRuns.startedAt), asc(taskRuns.id))
+          .limit(1);
+  const [first = { taskKey: 'notification-dispatch' as const, startedAt: createdAt }] = runs;
+  return {
+    kind: 'pass',
+    taskName: valueLabel('TaskKey', first.taskKey),
+    // The scheduler gives a run its pass and its start at once.
+    passStartedAt: instant(present(first.startedAt, 'start of the pass')),
+  };
+}
+
+/** The title of a digest (CL-TEL-11, CL-TEL-12). */
 async function titleOf(
   context: ComposeContext,
   kind: DigestData['kind'],
   read: Readonly<{ members: readonly Member[]; covered: readonly NotificationMessageRow[] }>,
-): Promise<DigestData['title'] | null> {
+): Promise<DigestData['title']> {
   if (kind === 'quiet_hours_digest') {
     const { start, end } = await getParam(context.db, 'notifications.quietHours');
     return { kind: 'quiet_hours', from: start, to: end };
@@ -198,10 +225,9 @@ async function titleOf(
     return { kind: 'catch_up', periodStartAt, periodEndAt: context.now };
   }
   const { members } = read;
-  // The pass title names the pass's task, which @/lib/wording does not label yet.
   return members.every((member) => member.row.kind === 'tracked_game_result')
     ? { kind: 'tracked_results', count: members.length }
-    : null;
+    : passTitle(context);
 }
 
 /** The messages a digest covers: those grouped into it, or for the catch-up the failed ones. */
@@ -227,8 +253,10 @@ async function coveredBy(
  * A pass digest, the quiet-hours digest or the catch-up (TEL-19, TEL-20, CL-TEL-11,
  * CL-TEL-12): the messages it groups, or for the catch-up the failed messages, the test
  * message aside, each digest among them read through the messages it grouped. The digest
- * keeps none of their text: each is composed now, and its facts are the digest's. An alert
- * among them whose profile values are not in yet refuses the digest (`profile_pending`).
+ * keeps none of their text: each is composed now, and its facts are the digest's. A pass digest
+ * is titled by the first run of its pass, or by their number when its facts are all tracked
+ * results (CL-TEL-11). An alert among them whose profile values are not in yet refuses the
+ * digest (`profile_pending`).
  */
 export async function composeDigest(
   context: ComposeContext,
@@ -244,9 +272,6 @@ export async function composeDigest(
   const members = composed.value;
   const { lines, moreCount } = await linesOf(context, members);
   const title = await titleOf(context, kind, { members, covered });
-  if (title === null) {
-    return err('task_name_unavailable');
-  }
   const homeUrl = context.url(paths.home());
   return ok({
     data: { kind, title, lines, moreCount, homeUrl },
