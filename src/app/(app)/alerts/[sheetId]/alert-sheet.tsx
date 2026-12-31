@@ -4,6 +4,7 @@ import { Card, GlossaryTerm, StatusPill, TextLink } from '@/lib/ui';
 import { formatCount, label, sentence } from '@/lib/wording';
 
 import { SheetCaveats } from './sheet-caveats';
+import { SheetEvents } from './sheet-events';
 import { SheetExpectedGame } from './sheet-expected-game';
 import { SheetOutcomeBlock } from './sheet-outcome';
 import { SheetSensitivity } from './sheet-sensitivity';
@@ -30,10 +31,10 @@ function SheetHeading({ sheet }: Pick<AlertSheetView, 'sheet'>): ReactNode {
 }
 
 /**
- * An alert sheet from top to bottom, with nothing to expand (IHM-34): its heading, the
- * verdict with its number of cases, the expected game, the caveats, the outcome once there
- * is one, and the standing notice, which ends every sheet (ALE-17). The device keeps no copy
- * of a sheet that is not open (IHM-57, CL-IHM-15).
+ * An alert sheet from top to bottom, with nothing to expand (IHM-34): its heading, its
+ * events, the verdict with its number of cases, the expected game, the caveats, the outcome
+ * once there is one, and the standing notice, which ends every sheet (ALE-17). The device
+ * keeps no copy of a sheet that is not open (IHM-57, CL-IHM-15).
  */
 export function AlertSheet({
   view,
@@ -45,7 +46,7 @@ export function AlertSheet({
     <div className="flex flex-col gap-6">
       {sheet.status !== 'open' && <NotKeptOffline />}
       <SheetHeading sheet={sheet} />
-      {/* The events of the sheet come here (ALE-08). */}
+      <SheetEvents sections={sheet.sections} expectedGames={expectedGames} zone={zone} />
       <SheetSensitivity playerName={player.displayName} sections={sections} zone={zone} />
       <SheetExpectedGame
         playerName={player.displayName}

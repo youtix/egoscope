@@ -52,6 +52,17 @@ export const alertsSentences = {
   outcome: 'Outcome',
   openCase: 'Open the case',
 
+  // The events of the sheet (ALE-08, ALE-22, CL-ALE-13, CL-ALE-23): the heading of the
+  // dismissed events and the date of a dismissal; the lead time before the tip-off of the
+  // expected game, in whole days when its time is to be determined; the two teams of the game
+  // that a calendar-derived event is derived from, by their full names
+  dismissedEvent: 'Dismissed event',
+  dismissedOn: 'Dismissed on',
+  leadTime: 'Before tip-off',
+  leadTimeDays: '{n} {n|day|days}',
+  leadTimeSameDay: 'same day',
+  derivedGameTeams: '{away} at {home}',
+
   // The alert history screen (IHM-33, IHM-49, IHM-56, ALE-22, ALE-28): the filter of the
   // late sheets and the button that applies the filters; the count of the sheets shown over
   // the total, and the total alone while no filter applies; why a canceled sheet is; what

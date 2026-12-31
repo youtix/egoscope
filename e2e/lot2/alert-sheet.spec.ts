@@ -1,16 +1,21 @@
-import { assertNoBettingWords } from '@/lib/wording';
+import { assertNoBettingWords, definition } from '@/lib/wording';
 
 import { expect, test } from '../fixtures/test';
 
 import type { Locator, Page } from '@playwright/test';
 
 // The scenarios of the alerts world that this journey reads, as `alerts.spec.ts` does: an open
-// sheet that expects a game, a closed sheet whose outcome confirmed its forecast, and a late
-// sheet, all of the profiled player, Ansel Varga.
+// sheet that expects a game, a closed sheet whose outcome confirmed its forecast, a late sheet
+// and a canceled one, all of the profiled player, Ansel Varga.
 const SCENARIOS = ['open-alert-sheet', 'closed-sheet-with-outcome', 'late-and-canceled-sheets'];
 const ANSEL = 'Ansel Varga';
 const STANDING_NOTICE =
   'This sheet describes past games. It does not predict the next game and is not a betting recommendation.';
+// The events of the open sheet and of the canceled one, as their scenarios describe them.
+const OPEN_EVENT = 'Every outlet covered the player after a heated press conference.';
+const DISMISSED_EVENT = 'One outlet reported a rumor about the player that nobody confirmed.';
+// The heading of the events with the definition that it opens (IHM-15).
+const EVENT_HEADING = `Event${definition('event').text}`;
 const NO_LONGER_EXISTS = 'This item no longer exists';
 // The largest number of an `alert_sheets` row, which no sheet of this server has.
 const NO_SHEET_NUMBER = '2147483647';
@@ -46,7 +51,7 @@ async function openFirst(page: Page, lines: Locator): Promise<void> {
 // This journey only reads, and asserts only sheets of its world, found by what they show: other
 // journeys add sheets to the same history.
 test.describe('an alert sheet', () => {
-  test('[IHM-34] [ALE-17] [ALE-18] reads an open, a closed and a late sheet from top to bottom, with nothing to open', async ({
+  test('[IHM-34] [ALE-17] [ALE-18] [ALE-08] [ALE-22] reads an open, a closed, a late and a canceled sheet from top to bottom, with nothing to open', async ({
     page,
   }) => {
     const seeded = await page.request.post('/api/test/seed', { data: { scenarios: SCENARIOS } });
@@ -68,12 +73,16 @@ test.describe('an alert sheet', () => {
     );
     await expect(blockHeadings(page)).toHaveText([
       /^Sheet no\. \d+$/u,
+      EVENT_HEADING,
       'Sensitivity to this type',
       'Expected game',
       'Caveats',
     ]);
     await expect(shownText(page, 'possible, increase')).toBeVisible();
     await expect(shownText(page, 'Open')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Media storm', exact: true })).toBeVisible();
+    await expect(shownText(page, OPEN_EVENT)).toBeVisible();
+    await expect(shownText(page, 'Before tip-off')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Late', exact: true })).toHaveCount(0);
 
     await page.goto(history);
@@ -86,6 +95,12 @@ test.describe('an alert sheet', () => {
     await page.goto(history);
     await openFirst(page, sheetsOf(page, 'Open').filter({ has: lateMark }));
     await expect(page.getByRole('button', { name: 'Late', exact: true })).toBeVisible();
+
+    await page.goto(history);
+    await openFirst(page, sheetsOf(page, 'Canceled').filter({ hasText: 'All events dismissed' }));
+    await expect(blockHeadings(page).nth(1)).toHaveText('Dismissed event');
+    await expect(shownText(page, DISMISSED_EVENT)).toBeVisible();
+    await expect(shownText(page, 'Not an event')).toBeVisible();
   });
 
   test('[CL-IHM-19] shows the page of a missing item for a number that no sheet has and for an address that names none', async ({

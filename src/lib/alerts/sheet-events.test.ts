@@ -103,9 +103,10 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
     };
   }, DATABASE_TEST_TIMEOUT_MS);
 
-  it('[ALE-08] [ALE-28] [CL-ALE-10] [CL-ALE-13] reads each event live with its issued confidence, its press sources, or the game it is derived from', async () => {
+  it('[ALE-08] [ALE-28] [CL-ALE-10] [CL-ALE-13] reads each event live with its own type, the origin of its classification, its issued confidence, its press sources, or the game it is derived from', async () => {
     const [derivedGameId = 0] = gameIds;
     const { start, home, away } = await gameOf(derivedGameId);
+    await db.update(games).set({ isStartTimeTbd: true }).where(eq(games.id, derivedGameId));
     await insertCalendarType(db);
     const { id: number } = await insertAlertSheet(db, { playerId });
     const initial = await insertSheetSection(db, { alertSheetId: number });
@@ -113,7 +114,15 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
       alertSheetId: number,
       overrides: { kind: 'later_event', eventTypeId: BIRTHDAY, addedAt: at(1) },
     });
-    const press = await insertDetectedEvent(db, { playerId });
+    // Its type was corrected to another than its section's, by the owner.
+    const press = await insertDetectedEvent(db, {
+      playerId,
+      overrides: {
+        eventTypeId: TRADE_REQUEST,
+        sheetEventTypeId: TRADE_REQUEST,
+        classificationOrigin: 'user',
+      },
+    });
     const derived = await insertDetectedEvent(db, {
       playerId,
       overrides: {
@@ -194,6 +203,8 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
           eventId: joinedFirst.id,
           addedAt: AT,
           detectionConfidenceAtIssue: 85,
+          eventTypeName: 'Media storm',
+          classificationOrigin: 'model',
           origin: { kind: 'press', sources: [] },
         }),
         {
@@ -201,7 +212,9 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
           sectionId: initial.id,
           addedAt: ms(1),
           detectionConfidenceAtIssue: 72,
-          eventTypeId: 'media-storm',
+          eventTypeId: TRADE_REQUEST,
+          eventTypeName: 'Trade request',
+          classificationOrigin: 'user',
           description: press.description,
           referenceAt: AT,
           referencePrecision: 'exact',
@@ -249,6 +262,8 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
           addedAt: AT,
           detectionConfidenceAtIssue: null,
           eventTypeId: BIRTHDAY,
+          eventTypeName: "Player's birthday",
+          classificationOrigin: null,
           description: 'The player plays on his birthday.',
           referenceAt: null,
           referencePrecision: null,
@@ -257,6 +272,7 @@ describe('the events and the outcomes of a sheet', { timeout: DATABASE_TEST_TIME
             game: {
               id: derivedGameId,
               scheduledStartAt: start,
+              isStartTimeTbd: true,
               homeTeam: home,
               awayTeam: away,
             },
