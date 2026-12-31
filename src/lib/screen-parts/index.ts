@@ -7,6 +7,10 @@
 // --- alerts: the line of an alert sheet (IHM-22, IHM-33) ---
 export { AlertLine } from './alerts/alert-line';
 
+// --- detection: the fields of a dismissal (DET-43) ---
+export { DismissalFields } from './detection/dismissal-fields';
+export { commentErrors, DISMISSAL_FIELDS, readDismissal } from './detection/dismissal-form-data';
+
 // --- backtests: the deadline of a request to do and its time remaining ---
 export { requestDeadlineShortText, requestDeadlineText } from './backtests/request-deadline';
 export type { RequestDeadlineText, ShownDeadline } from './backtests/request-deadline';
