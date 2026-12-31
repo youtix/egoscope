@@ -62,9 +62,9 @@ The previous version keeps serving, whatever the cause. What to do depends on ho
 ### The backup is stored but not listed
 
 After a migration that succeeded, the log can say that the backup `is stored, but` that its record or
-its rotation could not be written. The update stands, and the next rotation adds the file to the list of the status
-screen. Until then, take its name from the build log. The file is an asset of the draft release
-`backups` of the backup repository, named `egoscope-backup-<YYYYMMDDTHHMMSSZ>-<kind>.bin`
+its rotation could not be written. The update stands, and the next rotation adds the file to the list
+of the status screen. Until then, take its name from the build log. The file is an asset of the draft
+release `backups` of the backup repository, named `egoscope-backup-<YYYYMMDDTHHMMSSZ>-<kind>.bin`
 ([backup storage](../services/backup-storage.md)); the restore command finds it there by that name.
 
 ## Roll back to the previous version
@@ -81,8 +81,9 @@ No output: [no migration ran](#no-migration-ran). Any output:
 [the update changed the structure](#the-update-changed-the-structure). The build logs since that
 commit say the same thing.
 
-Both cases put the code of that version back with the same commands, which leave a branch to merge
-through a pull request. The last one prints nothing when the branch holds exactly that version:
+Both cases put the code of that version back with the same commands. The last one prints nothing when
+the branch holds exactly that version. Push the branch and open its pull request, but merge it only
+where your case below says so:
 
 ```sh
 git switch -c revert/previous-version origin/main
@@ -93,7 +94,7 @@ git diff --stat <commit> HEAD
 
 ### No migration ran
 
-Merge the revert into the default branch. The previous version deploys on the same database, and no
+Merge the pull request of the revert. The previous version deploys on the same database, and no
 data is lost. Then select "Check installation" on the status screen.
 
 To go back within seconds, use Vercel's Instant Rollback first, on the Production Deployment tile.
@@ -112,8 +113,8 @@ pending and pass, so nothing would warn you. For the same reason, never use Inst
 keeps the address of the changed database. The backup goes into a **new empty database**, with the
 code of the previous version, the only one that reads a backup of its structure.
 
-1. Stop the app: in Vercel, Settings, General, "Pause Project". Every request
-   then gets an error 503, those of the scheduler included
+1. Stop the app: in Vercel, Settings, General, "Pause Project". Every request then
+   gets an error 503, those of the scheduler included
    ([Managing projects](https://vercel.com/docs/projects/managing-projects#pausing-a-project), read
    on 2026-12-31). Wait five minutes, the longest that a task already started can last.
 2. Create a new empty database, as [the database sheet](../services/database.md) describes, and keep
@@ -138,7 +139,7 @@ code of the previous version, the only one that reads a backup of its structure.
 6. Read the [summary](#read-the-summary).
 7. In Vercel, set `DATABASE_URL` and `DATABASE_URL_UNPOOLED` of the Production environment to the new
    database. A variable takes effect only at the next deployment.
-8. Resume the project, then merge the revert at once. Until its deployment is ready, the version you
+8. Once the checks of the pull request pass, resume the project and merge it at once. Until its deployment is ready, the version you
    are leaving serves the old database, and whatever is entered there is lost: do not use the app
    yet.
 9. Log in with the initial password and choose a new one.
@@ -156,7 +157,8 @@ code you run it from. A developer runs it by hand, from a clean clone at the dep
   `INITIAL_PASSWORD`. While the previous database can still be reached, the command copies its
   withdrawal ledger first.
 
-Everything changed after the date of the file is lost. To restore:
+Everything changed after the date of the file is lost, except the withdrawals and the player deletions
+that the ledger applies again. To restore:
 
 1. Stop the app, as in step 1 of
    [the rollback after a change of the structure](#the-update-changed-the-structure). Whatever it
