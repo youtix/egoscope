@@ -179,6 +179,28 @@ describe('AlertSheet', () => {
     ]);
   });
 
+  it('[ALE-28] [ALE-17] shows the updates of a closed sheet between its outcome and the standing notice', () => {
+    const { sheet } = CLOSED;
+    const recorded = {
+      id: 1,
+      occurredAt: CLOSED_AT,
+      playerEventId: OUTCOME.eventId,
+      sectionId: null,
+      kind: 'outcome_recorded',
+      detail: null,
+    } as const;
+    const { textContent } = shown({ ...CLOSED, sheet: { ...sheet, updates: [recorded] } });
+
+    const shownHeadings = headings();
+    expect(shownHeadings.slice(shownHeadings.indexOf('Outcome'))).toStrictEqual([
+      'Outcome',
+      'Wednesday 18 November 2026, 09:10 Paris time',
+      'Updates',
+    ]);
+    expect(screen.getByRole('list', { name: 'Updates' })).toHaveTextContent('Outcome recorded');
+    expect(textContent.slice(-STANDING_NOTICE.length)).toBe(STANDING_NOTICE);
+  });
+
   it('hands the frozen facts of the profile to the sensitivity block', () => {
     shown(OPEN);
 

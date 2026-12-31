@@ -2104,6 +2104,26 @@ On the event page, `{event}` in the label of `shared_link` is the other event, w
 | rattachement corrigé        | `attachment_corrected`    | Attachment corrected    |
 | — (CL-ALE-13)               | `event_no_longer_applies` | Event no longer applies |
 
+`AlertSheetUpdateKind` — ALE-20–ALE-25, ALE-27, ALE-31, CL-ALE-04, CL-ALE-07, CL-ALE-12, CL-ALE-13 (the kind of an entry of a sheet's update journal)
+
+| French                                  | Code value                    | UI label                    |
+| --------------------------------------- | ----------------------------- | --------------------------- |
+| événement ajouté                        | `event_added`                 | Event added                 |
+| source ajoutée                          | `source_added`                | Source added                |
+| événement écarté                        | `event_dismissed`             | Event dismissed             |
+| événement réintégré                     | `event_reinstated`            | Event reinstated            |
+| changement du match attendu             | `expected_game_changed`       | Expected game changed       |
+| mention « tardive » modifiée            | `late_mark_changed`           | Late mark changed           |
+| contexte corrigé                        | `context_corrected`           | Context corrected           |
+| rattachement corrigé                    | `attachment_corrected`        | Attachment corrected        |
+| valeurs du profil entrées dans la fiche | `profile_values_entered`      | Profile values entered      |
+| profil modifié depuis l'émission        | `profile_changed_since_issue` | Profile changed since issue |
+| réserves modifiées                      | `caveats_changed`             | Caveats changed             |
+| état modifié                            | `status_changed`              | Status changed              |
+| issue enregistrée                       | `outcome_recorded`            | Outcome recorded            |
+| valeur de l'issue modifiée              | `outcome_value_changed`       | Outcome value changed       |
+| — (CL-ALE-13)                           | `event_no_longer_applies`     | Event no longer applies     |
+
 `CaveatKind` — ALE-16
 
 | French                                 | Code value                      | UI label                                    |
@@ -4607,10 +4627,9 @@ Stored sets still to add. The data model defines these sets, which this file doe
 
 - core chapters (data model README, section 6): `birthday_origin`; the statistics-source key, `FetchUnitKind`, `stats_source_versions.resource`, `series.round`, `failed_checks`, `stat_corrections.element` and `Participation`; `CalendarDerivation`; `reference_date_rule`, `DerivationRequestKind` and `DerivationCause`; the coverage `origin`; the recalculation `scope` and job status; `lot2_object_kind` and the export format;
 - detection: `ArticlePartStatus`, `QueueEntryKind`, `UserClassificationAction`, `FactKind` (`detection.md`, choice 12; `FactNovelty` has its row in section 3.9);
-- alert sheets: `AlertSheetSectionKind`, `SnapshotKind`, `AlertSheetUpdateKind` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason`, `ExpectedGameChangeReason` and `KnownContextReason` have their sets in section 4.1);
+- alert sheets: `AlertSheetSectionKind`, `SnapshotKind` (`alert-sheets.md`, choice 4; `ExpectedGameUnknownReason`, `ExpectedGameChangeReason` and `KnownContextReason` have their sets in section 4.1);
 - notifications: `NotificationDiscardReason` (`notifications.md`, choice 8).
 
 These sets are shown to the owner, each by the requirement cited; the task that builds the screen or message showing one adds its labels here in its own pull request, and a task that displays a value of any other set of these lists adds that set here first:
 
-- `AlertSheetUpdateKind`: the entries of a sheet's update journal (ALE-20 to ALE-31; "Updates", section 3.10);
 - `NotificationDiscardReason`: the reason of a discarded message, "daily cap" among them (TEL-22, TEL-26; section 3.12).

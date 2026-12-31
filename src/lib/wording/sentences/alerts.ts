@@ -74,5 +74,22 @@ export const alertsSentences = {
   // its list
   openSheetsOfHome: 'Open alert sheets',
 
+  // The dated updates of the sheet (ALE-20 to ALE-23, ALE-25, ALE-27, ALE-28, ALE-31,
+  // CL-ALE-12, CL-ALE-20): the block's heading, which also names its list; why the expected
+  // game changed or was unknown until then, and its earlier start; what an attachment
+  // correction changed; the two statuses of a change; the value of the outcome that a
+  // change replaced, or that there was none
+  updates: 'Updates',
+  whyGameChanged: 'Why it changed',
+  whyGameUnknown: 'Why it was unknown',
+  startBeforeChange: 'Start before this change',
+  eventPlayerCorrected: 'The player of the event was corrected.',
+  eventTypeCorrected: 'The type of the event was corrected.',
+  eventMerged: 'The event was merged with another event.',
+  sheetStatusChange: 'The sheet went from {from} to {to}.',
+  valueBeforeChange: 'Value before this change',
+  noValueBefore: 'No value',
+  noStatusBefore: 'No status',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

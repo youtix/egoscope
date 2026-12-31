@@ -18,6 +18,7 @@ describe('the value labels of the alert sheets', () => {
       'AlertSheetTiming',
       'ExpectedGameState',
       'AlertSheetCancellationReason',
+      'AlertSheetUpdateKind',
     ]);
     expect(sets.filter(([set, values]) => taken.get(set) !== values)).toStrictEqual([]);
   });
@@ -78,5 +79,29 @@ describe('the value labels of the alert sheets', () => {
         (value) => valueLabel('AlertSheetCancellationReason', value),
       ),
     ).toStrictEqual(['All events dismissed', 'Attachment corrected', 'Event no longer applies']);
+  });
+
+  it('[ALE-20] [ALE-28] [ALE-31] labels each kind of entry of the update journal of a sheet', () => {
+    expect(
+      ALERT_VALUE_LABELS.AlertSheetUpdateKind.map(([kind]) =>
+        valueLabel('AlertSheetUpdateKind', kind),
+      ),
+    ).toStrictEqual([
+      'Event added',
+      'Source added',
+      'Event dismissed',
+      'Event reinstated',
+      'Expected game changed',
+      'Late mark changed',
+      'Context corrected',
+      'Attachment corrected',
+      'Profile values entered',
+      'Profile changed since issue',
+      'Caveats changed',
+      'Status changed',
+      'Outcome recorded',
+      'Outcome value changed',
+      'Event no longer applies',
+    ]);
   });
 });
