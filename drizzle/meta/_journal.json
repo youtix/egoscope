@@ -141,6 +141,13 @@
       "when": 1798565934016,
       "tag": "0019_import_warning_field",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798667763194,
+      "tag": "0020_tracked_case_announces_result",
+      "breakpoints": true
     }
   ]
 }

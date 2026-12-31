@@ -72,6 +72,7 @@ const COLUMNS = [
   'tracked_cases.forecast_frozen_at timestamp with time zone',
   'tracked_cases.awaiting_late_forecast boolean NOT NULL DEFAULT false',
   'tracked_cases.category text',
+  'tracked_cases.announces_result boolean NOT NULL DEFAULT true',
   'tracked_game_results.id integer NOT NULL GENERATED ALWAYS AS IDENTITY',
   'tracked_game_results.tracked_case_id integer NOT NULL',
   'tracked_game_results.kind text NOT NULL',
@@ -217,6 +218,7 @@ describe('the tracked cases and their history', { timeout: 60_000 }, () => {
       forecastFrozenAt: null,
       awaitingLateForecast: false,
       category: null,
+      announcesResult: true,
     });
     await expect(
       db.select({ category: trackedCases.category }).from(trackedCases),

@@ -255,6 +255,20 @@ describe('the step after a statistics run', { timeout: DATABASE_TEST_TIMEOUT_MS 
     await expect(resultsOf(db, written.id)).resolves.toHaveLength(1);
   });
 
+  it('[CL-SUI-17] stores the result of a case that announces none, without its fact', async () => {
+    const { db, playerId, tracked } = await world();
+    const silent = await tracked({}, { ...FROZEN, announcesResult: false });
+    const told = await tracked();
+    await insertProfile(db, { playerId });
+
+    const progress = await run(db);
+    const [result] = await resultsOf(db, told.id);
+
+    expect(progress).toStrictEqual({ kind: 'done', categoryChanges: 2, results: 2 });
+    await expect(resultsOf(db, silent.id)).resolves.toHaveLength(1);
+    await expect(factsOf(db)).resolves.toStrictEqual([{ subject: result?.id, passId: PASS }]);
+  });
+
   it('[SUI-15] [SUI-21] [CA-SUI-20] makes neutral a case whose provisional gap falls from +0.30 to +0.20, with an entry of its history and nothing sent', async () => {
     const { db, playerId, tracked } = await world();
     const gapStatus = 'provisional';

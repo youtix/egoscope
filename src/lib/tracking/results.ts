@@ -4,9 +4,10 @@
 // its core case as it now stands. A case whose category or gap changed gets its new category
 // and an entry of its history; a case that left awaiting its game, or measured while its
 // baseline builds, gets its result, with the fact that notifications reads for its first
-// result only; then, once it left awaiting its game, the alert sheets of its events are
-// closed, dismissed events included, which read the profile as the recalculation stored it
-// (CL-SUI-22). Nothing is computed again here and no recalculation is requested.
+// result only, and none at all for a case that announces no result (CL-SUI-17); then, once
+// it left awaiting its game, the alert sheets of its events are closed, dismissed events
+// included, which read the profile as the recalculation stored it (CL-SUI-22). Nothing is
+// computed again here and no recalculation is requested.
 
 import { eq } from 'drizzle-orm';
 
@@ -77,8 +78,9 @@ async function closeSheets(tx: Transaction, due: DueCase): Promise<void> {
 
 /**
  * Stores the result the case is due, if any, and for its first result the fact that
- * notifications reads, naming the pass (SUI-19, SUI-20, CL-SUI-09, TEL-17). Gives the
- * identifier of the result stored: none while the profile is not stored.
+ * notifications reads, naming the pass, unless the case announces no result (SUI-19, SUI-20,
+ * CL-SUI-09, CL-SUI-17, TEL-17). Gives the identifier of the result stored: none while the
+ * profile is not stored.
  */
 async function transmit(tx: Transaction, due: DueCase, settings: Settings): Promise<number | null> {
   const { result: kind, row, tracked, category, isCalendarType } = due;
@@ -95,7 +97,7 @@ async function transmit(tx: Transaction, due: DueCase, settings: Settings): Prom
     .values({ trackedCaseId: tracked.id, kind, transmittedAt: new Date(now()), content })
     .returning({ id: trackedGameResults.id });
   const resultId = required(stored).id;
-  if (!due.hasResult) {
+  if (!due.hasResult && tracked.announcesResult) {
     await emit(tx, { kind: 'tracked_result_ready', lot2SubjectId: resultId }, settings.passId);
   }
   return resultId;
@@ -122,7 +124,8 @@ async function handleCase(db: Database, due: DueCase, settings: Settings): Promi
  * category or gap no longer matches its core case gets its category and a history entry,
  * dated by the case's computation; each that left awaiting its game, or that awaits it with
  * its baseline building and its index measured, gets its final or indicative result, the
- * first one with the `tracked_result_ready` fact of the pass; each that left awaiting its game
+ * first one with the `tracked_result_ready` fact of the pass, unless the case announces no
+ * result (CL-SUI-17); each that left awaiting its game
  * then gets the closure of the open sheets of its events, dismissed ones included. A case
  * with a measured game waits for the forecast that its start froze, a case whose events are
  * all dismissed gets no result, and a rerun finds nothing left (TRV-29). One transaction per
