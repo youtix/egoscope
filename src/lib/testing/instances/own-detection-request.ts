@@ -1,13 +1,13 @@
 import { eq } from 'drizzle-orm';
 
 import { backtestRequestEvents, followedPlayers, games, playerTeamChanges, teams } from '@/lib/db';
-import { gameDay, now, toEpochMs } from '@/lib/time';
+import { gameDay, now, toEpochMs, userDay } from '@/lib/time';
 
 import { insertRequest } from '../factories/backtests';
 import { insertDetectedEvent } from '../factories/events';
 import { insertLeagueSeason } from '../factories/games';
 import { insertUnmappedPlayer } from '../factories/players';
-import { insertEventType } from '../factories/taxonomy';
+import { insertEventType, MEDIA_STORM } from '../factories/taxonomy';
 import { firstRow } from '../rows';
 
 import type { InstanceKey, InstanceScenario } from '../instance-scenario';
@@ -33,6 +33,9 @@ export type OwnDetectionRequest = Readonly<{
 
 // The season of the games, which the league's scenarios store too: its row is written once.
 const SEASON = '2026-27';
+// The first day of the period that each request asks: it ends on the day of the seed, so that
+// a result pasted for the request may hold an event of these last days.
+const PERIOD_START = '2023-10-24';
 // The ages and leads of the rows before and after the clock of the seed: the players joined
 // their team a month ago; the first game started a day ago and the second starts in three;
 // the event of the played game became public before the first game, that of the upcoming one
@@ -113,6 +116,7 @@ async function insertPlayerRequest(
   });
   const request = await insertRequest(db, {
     playerId: player.id,
+    types: [{ eventTypeId: MEDIA_STORM, startOn: PERIOD_START, endOn: userDay(now(), 'UTC') }],
     overrides: { trigger: 'detection' },
   });
   return {
@@ -170,11 +174,11 @@ async function write(db: Database, key: InstanceKey): Promise<OwnDetectionReques
 }
 
 /**
- * A per-caller scenario (TRV-76, BKT-18, CA-BKT-11): requests to do born of a detection,
- * with the events attached to them, which a journey reads without touching any other
- * journey's rows. Its players are paused, so that an instance takes no place under
- * `players.maxActive`, and its teams have no season row, so that no list of teams offers
- * them and no other world's game is theirs.
+ * A per-caller scenario (TRV-76, BKT-18, CA-BKT-11, IMP-27): requests to do born of a
+ * detection, with the events attached to them, which a journey reads, or imports a result
+ * for, without touching any other journey's rows. Its players are paused, so that an instance
+ * takes no place under `players.maxActive`, and its teams have no season row, so that no list
+ * of teams offers them and no other world's game is theirs.
  */
 export const ownDetectionRequest: InstanceScenario<OwnDetectionRequest> = {
   exists: isWritten,

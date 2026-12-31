@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from 'v
 
 import {
   backtestRequests,
+  backtestRequestTypes,
   createTestDatabase,
   followedPlayers,
   games,
@@ -93,6 +94,21 @@ describe('ownDetectionRequest', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       { id: written.urgent.request.id, status: 'to_do', trigger: 'detection' },
       { id: written.settled.request.id, status: 'to_do', trigger: 'detection' },
     ]);
+  });
+
+  it('asks a period that ends on the day of the seed, so that a result may hold an event of these last days', async () => {
+    await ownDetectionRequest.write(db, A);
+
+    const asked = { eventTypeId: 'media-storm', startOn: '2023-10-24', endOn: '2026-11-20' };
+    await expect(
+      db
+        .select({
+          eventTypeId: backtestRequestTypes.eventTypeId,
+          startOn: backtestRequestTypes.periodStartOn,
+          endOn: backtestRequestTypes.periodEndOn,
+        })
+        .from(backtestRequestTypes),
+    ).resolves.toStrictEqual([asked, asked]);
   });
 
   it('[BKT-18] makes the request of the upcoming event urgent, its events in the order of their games, and the other not', async () => {
