@@ -7,10 +7,12 @@ import * as schema from '@/lib/db';
 import { check } from '@/lib/imports';
 import { err, ok } from '@/lib/result';
 import {
+  BIRTHDAY,
   DATABASE_TEST_TIMEOUT_MS,
   insertArticle,
   insertArticleAttachment,
   insertArticlePart,
+  insertCalendarType,
   insertClassificationFact,
   insertClassificationResult,
   insertDetectedEvent,
@@ -18,6 +20,7 @@ import {
   insertEventType,
   insertHistoricalEvent,
   insertImport,
+  insertLeagueSeason,
   insertPlayer,
   insertPressSource,
   insertRequest,
@@ -350,6 +353,35 @@ describe('shownPreview', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         sources: [],
       },
     ]);
+  });
+
+  it('[CL-IMP-29] gives no calendar-derived event, even one that an answer sent by hand names', async () => {
+    const possible = await saved(DAYS[0], FEUD);
+    const season = await insertLeagueSeason(db, '2024-25');
+    const [derivedGameId] = season.values();
+    await insertCalendarType(db);
+    const [derived] = await db
+      .insert(schema.events)
+      .values({
+        playerId: PLAYER,
+        eventTypeId: BIRTHDAY,
+        sheetEventTypeId: BIRTHDAY,
+        sheetVersionNumber: 1,
+        origin: 'calendar',
+        referenceDateOn: DAYS[0],
+        description: 'The player plays on their birthday.',
+        derivedGameId,
+      })
+      .returning();
+
+    const { savedEvents } = await shownOf(resultOf(DAYS[0]), {
+      answers: [
+        { position: 1, playerEventId: derived?.id ?? UNKNOWN_ID, answer: 'distinct_facts' },
+      ],
+    });
+
+    expect(derived).toMatchObject({ origin: 'calendar' });
+    expect(savedEvents).toStrictEqual([factsOf(possible, FEUD, DAYS[0])]);
   });
 
   it('[IMP-27] [IMP-25] shows a preview that names a detected event as a duplicate and a dismissed one as a possible duplicate, with their articles, their sources and their state', async () => {

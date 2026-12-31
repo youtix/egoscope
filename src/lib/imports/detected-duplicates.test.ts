@@ -384,6 +384,28 @@ describe('the detected events of an import', { timeout: DATABASE_TEST_TIMEOUT_MS
     ]);
   });
 
+  // 18:00 UTC on 10 March is 10 or 11 March, by the zone; two instants are compared as such.
+  it.each([
+    { on: '2026-03-07', isDuplicate: false },
+    { on: '2026-03-08', isDuplicate: true },
+    { on: '2026-03-13', isDuplicate: true },
+    { on: '2026-03-14', isDuplicate: false },
+    { on: '2026-03-12T18:00:00Z', isDuplicate: true },
+    { on: '2026-03-12T18:00:00.001Z', isDuplicate: false },
+  ])(
+    '[CL-IMP-12] [IMP-25] compares a detected event of 10 March at 18:00 UTC by its instant: is an event of $on its duplicate? $isDuplicate',
+    async ({ on, isDuplicate }) => {
+      const referenceAt = new Date(Date.UTC(2026, 2, 10, 18));
+      const playerEventId = await detected(REFERENCE_DAY, { referenceAt });
+
+      const { preview } = await pasted([{ on }]);
+
+      expect(matchesOf(preview)).toStrictEqual([
+        isDuplicate ? { playerEventId } : { from: null, possible: [] },
+      ]);
+    },
+  );
+
   it('[IMP-26] [IMP-27] never adds the duplicate of a detected event as a distinct one, its answer given on that event or on a historical one', async () => {
     const original = await detected(REFERENCE_DAY);
     const saved = await historical(FAR_DAY);

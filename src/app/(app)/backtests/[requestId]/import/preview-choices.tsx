@@ -190,7 +190,8 @@ function EventChoices({ event, choices }: EventProps): ReactNode {
  * decision keeps a field that shows it, whatever its event has become, so that the form sent
  * untouched gives back the same decisions, but the four that no check follows: the mode, which
  * the form places; a verdict on a source no longer drawn; a chosen type that the split no
- * longer offers; and "Distinct events" on a detected event (IMP-27). It holds no state: the form gives a new `key` for a new preview.
+ * longer offers; and "Distinct events" on a detected event (IMP-27). It holds no state: the
+ * form gives a new `key` for a new preview.
  */
 export function PreviewChoices(props: PreviewChoicesProps): ReactNode {
   const { preview, readEvents, typeNames, savedEvents, context, timeZone, blockTitles } = props;

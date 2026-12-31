@@ -183,9 +183,9 @@ function Sources({ sources }: Readonly<{ sources: readonly WrittenSource[] }>): 
 
 /**
  * The date, with its precision when the event states one, the type, the description in full
- * and the sources of an event, every text of the
- * result as plain text (IHM-29, IMP-13, IMP-16). `hasFirstType` makes the label "Type" open
- * its definition, for the first one of the preview (CL-IHM-26).
+ * and the sources of an event, every text of the result as plain text (IHM-29, IMP-13,
+ * IMP-16). `hasFirstType` makes the label "Type" open its definition, for the first one of
+ * the preview (CL-IHM-26).
  */
 export function eventItems(facts: EventFacts, hasFirstType: boolean): readonly DefinitionItem[] {
   return [

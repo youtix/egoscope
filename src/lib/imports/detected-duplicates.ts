@@ -35,17 +35,13 @@ export type DetectedSource = Readonly<{
   publishedAt: EpochMs;
 }>;
 
-/**
- * The sources of each of the detected events `events`, by its identifier (IMP-25, IMP-27,
- * DET-48): its press articles, by publication then by attachment, then the sources that the
- * owner added, in their order. One query for all the events, none for an empty list.
- */
-export async function detectedSources(
+/** Each of the detected events `events` with its sources, in one query, none for an empty list. */
+async function withSources(
   db: Reader,
   events: readonly DetectedEvent[],
-): Promise<ReadonlyMap<number, readonly DetectedSource[]>> {
+): Promise<readonly Readonly<{ event: DetectedEvent; sources: readonly DetectedSource[] }>[]> {
   if (events.length === 0) {
-    return new Map();
+    return [];
   }
   const ids = events.map(({ playerEventId }) => playerEventId);
   const attached = await db
@@ -60,31 +56,42 @@ export async function detectedSources(
     .innerJoin(articles, eq(articles.id, articleAttachments.articleId))
     .where(inArray(articleAttachments.playerEventId, ids))
     .orderBy(asc(articles.retainedPublishedAt), asc(articleAttachments.id));
-  return new Map(
-    events.map(({ playerEventId, sources }) => {
-      const press = attached
-        .filter((article) => article.playerEventId === playerEventId)
-        .map(({ url, outlet, title, publishedAt }) => ({
-          url,
-          cleanedUrl: cleanLink(url),
-          outlet,
-          title,
-          publishedAt: toEpochMs(publishedAt.getTime()),
-        }));
-      const added = sources.map(({ url, cleanedUrl, outlet, title, publicationDate }) => ({
+  return events.map((event) => {
+    const press = attached
+      .filter((article) => article.playerEventId === event.playerEventId)
+      .map(({ url, outlet, title, publishedAt }) => ({
         url,
-        cleanedUrl,
+        cleanedUrl: cleanLink(url),
         outlet,
         title,
-        publishedAt: publicationDate.at,
+        publishedAt: toEpochMs(publishedAt.getTime()),
       }));
-      const numbered = [...press, ...added].map((source, index) => ({
-        position: index + 1,
-        ...source,
-      }));
-      return [playerEventId, numbered];
-    }),
-  );
+    const added = event.sources.map(({ url, cleanedUrl, outlet, title, publicationDate }) => ({
+      url,
+      cleanedUrl,
+      outlet,
+      title,
+      publishedAt: publicationDate.at,
+    }));
+    const sources = [...press, ...added].map((source, index) => ({
+      position: index + 1,
+      ...source,
+    }));
+    return { event, sources };
+  });
+}
+
+/**
+ * The sources of each of the detected events `events`, by its identifier (IMP-25, IMP-27,
+ * DET-48): its press articles, by publication then by attachment, then the sources that the
+ * owner added, in their order. One query for all the events, none for an empty list.
+ */
+export async function detectedSources(
+  db: Reader,
+  events: readonly DetectedEvent[],
+): Promise<ReadonlyMap<number, readonly DetectedSource[]>> {
+  const sourced = await withSources(db, events);
+  return new Map(sourced.map(({ event, sources }) => [event.playerEventId, sources]));
 }
 
 /**
@@ -97,15 +104,15 @@ export async function detectedCandidates(
   recorded: readonly PlayerEvent[],
 ): Promise<readonly SavedEvent[]> {
   const detected = recorded.filter((event) => event.origin === 'detected');
-  const sources = await detectedSources(db, detected);
-  return detected.map(({ playerEventId, playerId, eventTypeId, origin, referenceDate }) => ({
-    playerEventId,
+  const sourced = await withSources(db, detected);
+  return sourced.map(({ event, sources }) => ({
+    playerEventId: event.playerEventId,
     compared: {
-      playerId,
-      eventTypeId,
-      origin,
-      referenceDate: { at: referenceDate.at },
-      cleanedUrls: (sources.get(playerEventId) ?? []).map(({ cleanedUrl }) => cleanedUrl),
+      playerId: event.playerId,
+      eventTypeId: event.eventTypeId,
+      origin: event.origin,
+      referenceDate: { at: event.referenceDate.at },
+      cleanedUrls: sources.map(({ cleanedUrl }) => cleanedUrl),
     },
   }));
 }
