@@ -1,0 +1,11 @@
+# What a Lot 2 erasure reaches, before the confirmation
+
+## 7.4 Interface
+
+| French                                                                                                                                  | English                                                                                                                                    | IDs                          |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| — (suppression de données, avant la confirmation : limite des messages déjà envoyés qui mentionnent le joueur)                          | {n} messages already sent mention this player. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete. | JOU-24, CL-DSN-19, CL-TEL-09 |
+| — (retrait ou suppression de données, avant la confirmation : nombre de fiches d'alerte effacées entières)                              | {k} sheets erased whole, with their entries in the alert history.                                                                          | DSN-27, DSN-28               |
+| — (retrait ou suppression de données, avant la confirmation : nombre de fiches d'alerte gardées sans les parties sur ce qui est effacé) | {k} sheets kept for another event, without the parts about what is erased.                                                                 | DSN-27, DSN-28               |
+| — (retrait ou suppression de données, avant la confirmation : nombre d'articles effacés)                                                | {k} articles erased.                                                                                                                       | DSN-27, DSN-28               |
+| — (retrait ou suppression de données, avant la confirmation : nombre d'articles gardés pour un autre événement)                         | {k} articles kept for another event.                                                                                                       | DSN-27, DSN-28               |

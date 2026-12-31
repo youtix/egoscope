@@ -107,5 +107,19 @@ export const sensitiveDataSentences = {
     '{k} {k|message stays|messages stay} in the chat for you to delete, since Telegram did not delete {k|it|them}.',
   messageLeftDigest: '{sentAt}, a digest',
 
+  // What a Lot 2 erasure reaches, read before the confirmation of a withdrawal and of a deletion:
+  // the limit of the messages already sent, of each screen, then what "What disappears" says of
+  // the alert sheets and of the articles (DSN-27, DSN-28, CL-DSN-19, CL-DSN-23, JOU-24)
+  limitMessages:
+    '{n} {n|message already sent mentions|messages already sent mention} this event. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete.',
+  deletionLimitMessages:
+    '{n} {n|message already sent mentions|messages already sent mention} this player. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete.',
+  sheetsErased:
+    '{k} {k|sheet|sheets} erased whole, with {k|its entry|their entries} in the alert history.',
+  sheetsKept:
+    '{k} {k|sheet|sheets} kept for another event, without the parts about what is erased.',
+  articlesErased: '{k} {k|article|articles} erased.',
+  articlesKept: '{k} {k|article|articles} kept for another event.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

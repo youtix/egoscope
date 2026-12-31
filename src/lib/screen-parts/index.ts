@@ -88,3 +88,6 @@ export { ProfileTally } from './sensitivity/profile-tally';
 
 // --- withdrawal: what became of the Telegram messages after an erasure (TEL-38) ---
 export { TelegramOutcome } from './withdrawal/telegram-messages';
+
+// --- withdrawal: what a Lot 2 erasure reaches, read before its confirmation (DSN-28) ---
+export { erasedItems, sentMessageCount } from './withdrawal/preview-lines';
