@@ -18,8 +18,10 @@ import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 import { requestItems } from './requests';
 
 import type { RequestTodoItem } from './requests';
-import type { Database } from '@/lib/db';
+import type { AttachedEvent } from '@/lib/backtests';
+import type { Database, Transaction } from '@/lib/db';
 import type { LeaguePlayer } from '@/lib/testing';
+import type { EpochMs } from '@/lib/time';
 
 // Sunday 8 November 2026, noon in New York.
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
@@ -28,6 +30,8 @@ const DAY = 24 * HOUR;
 const LAST_SECOND = 1;
 const DEFAULT_SOON_HOURS = 24;
 const FEUD = 'player-feud';
+// An identifier that no request holds.
+const NO_REQUEST = 0;
 
 const ago = (ms: number) => new Date(NOW - ms);
 
@@ -59,6 +63,29 @@ async function nextGameOf(db: Database, ref: string) {
   }
   return game;
 }
+
+/** The media storm `id` attached to a request, its game not known. */
+const attachedEvent = (id: number): AttachedEvent => ({
+  id,
+  description: 'Every outlet covered the player on the same day.',
+  eventType: { id: MEDIA_STORM, name: 'Media storm' },
+  referenceAt: NOW,
+  expectedGame: { kind: 'no_game_scheduled', reason: 'offseason' },
+  timing: null,
+  isDismissed: false,
+});
+
+/** A Lot 2 reaction that gives each request of `entries` its events. */
+const reactionGiving = (entries: readonly (readonly [number, readonly AttachedEvent[]])[]) =>
+  vi
+    .fn<
+      (
+        reader: Database | Transaction,
+        requestIds: readonly number[],
+        at: EpochMs,
+      ) => Promise<ReadonlyMap<number, readonly AttachedEvent[]>>
+    >()
+    .mockResolvedValue(new Map(entries));
 
 /** The number of statements that one read of the section sends. */
 async function statementsOfRead(db: Database): Promise<number> {
@@ -162,6 +189,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         isDeadlineSoon: false,
         lastCopiedAt: null,
         outdatedTypes: [],
+        attachedEvents: [],
       },
       {
         ref: { kind: 'request', id: withoutTeam.id },
@@ -174,6 +202,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         isDeadlineSoon: false,
         lastCopiedAt: null,
         outdatedTypes: [],
+        attachedEvents: [],
       },
       {
         ref: { kind: 'request', id: newer.id },
@@ -190,6 +219,7 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
         isDeadlineSoon: false,
         lastCopiedAt: null,
         outdatedTypes: [],
+        attachedEvents: [],
       },
     ]);
     expect(items.map((item) => item.ref.id)).toStrictEqual([older.id, withoutTeam.id, newer.id]);
@@ -367,27 +397,51 @@ describe('the requests to do of the to-do list', { timeout: DATABASE_TEST_TIMEOU
     ]);
   });
 
-  it('[IHM-20] adds no Lot 2 item while no Lot 2 module has filled its slot', async () => {
-    await insertRequest(db, { playerId: await followId('p03') });
-    const items = await requestItems(db, 1);
+  it('[IHM-20] [BKT-07] fills the attached events of each request with what the Lot 2 reactions give it, and adds, removes and moves no request', async () => {
+    const older = await insertRequest(db, {
+      playerId: await followId('p03'),
+      overrides: { createdAt: ago(2 * DAY) },
+    });
+    const newer = await insertRequest(db, {
+      playerId: await followId('p01', '1'),
+      overrides: { createdAt: ago(DAY) },
+    });
+    const [first, second] = await requestItems(db, 1);
+    const [one, two, stray] = [attachedEvent(1), attachedEvent(2), attachedEvent(3)];
 
-    expect(await requestItems(db, 2)).toStrictEqual(items);
+    const items = await requestItems(db, 2, [
+      reactionGiving([
+        [NO_REQUEST, [stray]],
+        [newer.id, [two]],
+      ]),
+      reactionGiving([[newer.id, [one]]]),
+    ]);
+
+    expect(items).toStrictEqual([first, { ...second, attachedEvents: [two, one] }]);
+    expect(items.map((item) => item.id)).toStrictEqual([older.id, newer.id]);
   });
 
-  it('[IHM-20] calls the Lot 2 reactions only while Lot 2 is active, and lists their items after the requests to do', async () => {
-    const request = await insertRequest(db, { playerId: await followId('p03') });
-    const [only = expect.unreachable('No item was read.')] = await requestItems(db, 1);
-    const added: RequestTodoItem = { ...only, ref: { kind: 'request', id: 0 }, id: 0 };
-    const reaction = vi
-      .fn<(reader: Database) => Promise<readonly RequestTodoItem[]>>()
-      .mockResolvedValue([added]);
-
+  it('[IHM-20] [IHM-65] calls the Lot 2 reactions only while Lot 2 is active and a request waits, once, with the requests in their order and the instant of the read', async () => {
+    const reaction = reactionGiving([]);
+    await requestItems(db, 2, [reaction]);
+    const newer = await insertRequest(db, {
+      playerId: await followId('p03'),
+      overrides: { createdAt: ago(DAY) },
+    });
+    const older = await insertRequest(db, {
+      playerId: await followId('p04'),
+      overrides: { createdAt: ago(2 * DAY) },
+    });
     const inLot1 = await requestItems(db, 1, [reaction]);
+
+    // Counted, since a failure of the other matchers would print the database.
+    expect(reaction).toHaveBeenCalledTimes(0);
+
     const inLot2 = await requestItems(db, 2, [reaction]);
 
-    expect(inLot1.map((item) => item.id)).toStrictEqual([request.id]);
-    expect(reaction).toHaveBeenCalledExactlyOnceWith(db);
-    expect(inLot2.map((item) => item.id)).toStrictEqual([request.id, 0]);
+    const calls = reaction.mock.calls.map(([reader, ids, at]) => [reader === db, ids, at]);
+    expect(calls).toStrictEqual([[true, [older.id, newer.id], NOW]]);
+    expect(inLot2).toStrictEqual(inLot1);
   });
 
   it('[IHM-20] reads neither the parameter nor the prompts while no request waits, then sends statements in proportion to the requests', async () => {

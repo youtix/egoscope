@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
@@ -7,6 +7,7 @@ import { toEpochMs, toIsoDate } from '@/lib/time';
 import { RequestItem, SupplementItem } from './todo-list-backtests';
 
 import type { ItemContext } from './todo-list-item';
+import type { AttachedEvent } from '@/lib/backtests';
 import type { RequestTodoItem, SupplementTodoItem } from '@/lib/todo';
 import type { ReactNode } from 'react';
 
@@ -41,6 +42,7 @@ const REQUEST: RequestTodoItem = {
       currentVersionNumber: 2,
     },
   ],
+  attachedEvents: [],
 };
 const UNMARKED: RequestTodoItem = {
   ...REQUEST,
@@ -49,6 +51,29 @@ const UNMARKED: RequestTodoItem = {
   outdatedTypes: [],
 };
 const MARKS = ['Deadline soon', 'Prompt copied', 'Prompt uses an earlier sheet version'];
+const UPCOMING: AttachedEvent = {
+  id: 31,
+  description: 'A trade rumor filled the sports pages.',
+  eventType: { id: 'media-storm', name: 'Media storm' },
+  referenceAt: toEpochMs(Date.UTC(2026, 10, 10, 8)),
+  expectedGame: { kind: 'game', gameId: 5, scheduledStartAt: TIP_OFF, isStartTimeTbd: false },
+  timing: 'upcoming',
+  isDismissed: false,
+};
+// A game of 7 November 2026 in the US, at 01:30 on the 8th in Paris.
+const PLAYED: AttachedEvent = {
+  ...UPCOMING,
+  id: 30,
+  description: 'Local papers reported a quarrel at practice.',
+  expectedGame: {
+    kind: 'game',
+    gameId: 4,
+    scheduledStartAt: toEpochMs(Date.UTC(2026, 10, 8, 0, 30)),
+    isStartTimeTbd: false,
+  },
+  timing: 'played',
+};
+const MENTION = 'the backtest will come after the game';
 const TYPE_PROPOSAL: SupplementTodoItem = {
   ref: { kind: 'player', id: PLAYER.id },
   player: PLAYER,
@@ -86,6 +111,36 @@ const facts = () =>
     .getAllByRole('term')
     .map((term) => [term.textContent, term.nextElementSibling?.textContent]);
 
+/** The request with `events` attached, the list's first with an event or not, as the list holds it. */
+const shownWith = (events: readonly AttachedEvent[], isFirstWithEvents = false) =>
+  shown(
+    <RequestItem
+      item={{ ...REQUEST, trigger: 'detection', attachedEvents: events }}
+      context={BEFORE}
+      isFirstWithEvents={isFirstWithEvents}
+    />,
+  );
+
+/** What each line of the attached events shows: its link, its facts, and its two marks. */
+const eventLines = () =>
+  within(screen.getByRole('list', { name: 'Detected events' }))
+    .getAllByRole('listitem')
+    .map((line) => {
+      const link = within(line).getByRole('link');
+      const values = within(line).getAllByRole('definition');
+      return {
+        link: [link.textContent, link.getAttribute('href')],
+        facts: within(line)
+          .getAllByRole('term')
+          .map((term, index) => [
+            within(term).queryByRole('button')?.textContent ?? term.textContent,
+            values[index]?.textContent,
+          ]),
+        isDismissed: within(line).queryByText('Dismissed') !== null,
+        hasMention: within(line).queryByText(MENTION) !== null,
+      };
+    });
+
 /** The marks of the item that show, among those a request can carry. */
 const marksShown = () => MARKS.filter((mark) => screen.queryByText(mark) !== null);
 
@@ -97,7 +152,9 @@ async function violations(element: Element): Promise<readonly unknown[]> {
 
 describe('a request to do in the to-do list', () => {
   it('[IHM-20] [BKT-16] shows the player, linked to the request, its trigger and kind, and its deadline in the short form with the time remaining', async () => {
-    const { container } = shown(<RequestItem item={REQUEST} context={BEFORE} />);
+    const { container } = shown(
+      <RequestItem item={REQUEST} context={BEFORE} isFirstWithEvents={false} />,
+    );
 
     expect(screen.getByRole('link', { name: 'Dario Castell' })).toHaveAttribute(
       'href',
@@ -114,14 +171,14 @@ describe('a request to do in the to-do list', () => {
   });
 
   it('[IHM-20] [TAX-23] marks a deadline soon, a copied prompt and a prompt that used an earlier sheet version, each only when it holds', () => {
-    const view = shown(<RequestItem item={REQUEST} context={BEFORE} />);
+    const view = shown(<RequestItem item={REQUEST} context={BEFORE} isFirstWithEvents={false} />);
 
     expect(marksShown()).toStrictEqual(MARKS);
 
     view.rerender(
       <ul>
         <li>
-          <RequestItem item={UNMARKED} context={BEFORE} />
+          <RequestItem item={UNMARKED} context={BEFORE} isFirstWithEvents={false} />
         </li>
       </ul>,
     );
@@ -135,7 +192,7 @@ describe('a request to do in the to-do list', () => {
       view.rerender(
         <ul>
           <li>
-            <RequestItem item={item} context={BEFORE} />
+            <RequestItem item={item} context={BEFORE} isFirstWithEvents={false} />
           </li>
         </ul>,
       );
@@ -145,7 +202,9 @@ describe('a request to do in the to-do list', () => {
   });
 
   it('[IHM-20] [CL-BKT-23] shows no time remaining once the game has started', () => {
-    shown(<RequestItem item={REQUEST} context={{ ...BEFORE, at: TIP_OFF }} />);
+    shown(
+      <RequestItem item={REQUEST} context={{ ...BEFORE, at: TIP_OFF }} isFirstWithEvents={false} />,
+    );
 
     expect(facts().map(([term]) => term)).toStrictEqual([
       'Reference',
@@ -161,7 +220,9 @@ describe('a request to do in the to-do list', () => {
       scheduledStartAt: DEEMED_START,
       isStartTimeTbd: true,
     } as const;
-    shown(<RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} />);
+    shown(
+      <RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} isFirstWithEvents={false} />,
+    );
 
     expect(facts().slice(3)).toStrictEqual([
       ['Deadline', 'Wed 11 Nov 2026, time TBD'],
@@ -171,15 +232,90 @@ describe('a request to do in the to-do list', () => {
 
   it('[IHM-20] [STA-26] says why no game is scheduled, with no time remaining', () => {
     const deadline = { kind: 'no_game_scheduled', reason: 'team_eliminated' } as const;
-    shown(<RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} />);
+    shown(
+      <RequestItem item={{ ...REQUEST, deadline }} context={BEFORE} isFirstWithEvents={false} />,
+    );
 
     expect(facts().slice(3)).toStrictEqual([['Deadline', 'No game scheduled: Team eliminated']]);
   });
 
   it('[IHM-20] [CL-IHM-04] writes the deadline in the zone of the owner', () => {
-    shown(<RequestItem item={REQUEST} context={{ ...BEFORE, zone: 'America/New_York' }} />);
+    shown(
+      <RequestItem
+        item={REQUEST}
+        context={{ ...BEFORE, zone: 'America/New_York' }}
+        isFirstWithEvents={false}
+      />,
+    );
 
     expect(facts()[3]).toStrictEqual(['Deadline', 'Tue 10 Nov 2026, 19:30']);
+  });
+
+  it('[IHM-20] [BKT-18] [CL-BKT-23] names the trigger and shows each attached event under the facts, in the order given: a link to it, its game upcoming with the time remaining, or played with the mention that the backtest comes after it', async () => {
+    const { container } = shownWith([PLAYED, UPCOMING], true);
+
+    expect(facts()[1]).toStrictEqual(['Trigger', 'Detection']);
+    expect(eventLines()).toStrictEqual([
+      {
+        link: ['Media storm: Local papers reported a quarrel at practice.', '/events/30'],
+        facts: [['Measured game', 'PlayedSun 8 Nov 2026, 01:30 — Saturday evening in the US']],
+        isDismissed: false,
+        hasMention: true,
+      },
+      {
+        link: ['Media storm: A trade rumor filled the sports pages.', '/events/31'],
+        facts: [
+          ['Measured game', 'UpcomingWed 11 Nov 2026, 01:30 — Tuesday evening in the US'],
+          ['Time remaining', 'in 5 h 20'],
+        ],
+        isDismissed: false,
+        hasMention: false,
+      },
+    ]);
+    await expect(violations(container)).resolves.toStrictEqual([]);
+  });
+
+  it('[IHM-20] [BKT-18] [CL-BKT-23] says why no game is scheduled for an attached event, without a timing, a time remaining or a mention', () => {
+    shownWith([
+      {
+        ...UPCOMING,
+        expectedGame: { kind: 'no_game_scheduled', reason: 'team_eliminated' },
+        timing: null,
+      },
+    ]);
+
+    expect(eventLines()).toMatchObject([
+      { facts: [['Measured game', 'No game scheduled: Team eliminated']], hasMention: false },
+    ]);
+  });
+
+  it('[BKT-18] [IHM-61] keeps the line of a dismissed event, its status written', async () => {
+    const { container } = shownWith([{ ...UPCOMING, isDismissed: true }, PLAYED]);
+
+    expect(eventLines().map(({ isDismissed }) => isDismissed)).toStrictEqual([true, false]);
+    expect(eventLines()[0]?.facts).toHaveLength(2);
+    await expect(violations(container)).resolves.toStrictEqual([]);
+  });
+
+  it('[IHM-15] [CL-IHM-26] opens the definition of the measured game at the first event of the first request with one alone', () => {
+    const view = shownWith([PLAYED, UPCOMING], true);
+    const [first] = screen.getAllByRole('listitem').slice(1);
+
+    expect(screen.getAllByRole('button', { name: 'Measured game' })).toHaveLength(1);
+    expect(within(first ?? view.container).getByRole('button')).toHaveTextContent('Measured game');
+
+    view.unmount();
+    shownWith([PLAYED, UPCOMING], false);
+
+    expect(screen.queryByRole('button', { name: 'Measured game' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Measured game')).toHaveLength(2);
+  });
+
+  it('[IHM-65] shows no list of events for a request without any, as in Lot 1', () => {
+    shownWith([]);
+
+    expect(screen.queryByRole('list', { name: 'Detected events' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 });
 
