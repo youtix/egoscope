@@ -8,6 +8,7 @@ import { getDb } from '@/lib/db';
 import { getEvent } from '@/lib/events';
 import { logger } from '@/lib/log';
 import { paths } from '@/lib/navigation';
+import { getParam } from '@/lib/params';
 import { requestRun } from '@/lib/scheduler';
 import { registry } from '@/lib/tasks';
 import { withdrawEvent } from '@/lib/withdrawal';
@@ -38,13 +39,16 @@ function unavailable(cause: string): WithdrawalState {
 /**
  * Withdraws the event `eventId`, then starts the recalculation that the withdrawal recorded
  * (CL-SEN-16) and drops every page that the router keeps, so that none shows the event
- * again (IHM-68). The player is read first, since nothing names him once the event is gone.
+ * again (IHM-68). The player is read first, since nothing names him once the event is gone,
+ * and so is the owner's time zone: read after the erasure, a failure would lose the only copy
+ * of the Telegram outcome (CL-TEL-09).
  */
 async function withdrawn(db: Database, eventId: number): Promise<WithdrawalState> {
   const event = await getEvent(db, eventId);
   if (event === null) {
     return gone();
   }
+  const zone = await getParam(db, 'display.timeZone');
   const withdrawal = await withdrawEvent(db, eventId);
   if (!withdrawal.ok) {
     return gone();
@@ -54,6 +58,7 @@ async function withdrawn(db: Database, eventId: number): Promise<WithdrawalState
   return {
     status: 'withdrawn',
     outcome: withdrawal.value,
+    zone,
     playerPath: paths.player(event.playerId),
   };
 }

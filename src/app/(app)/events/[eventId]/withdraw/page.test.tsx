@@ -53,6 +53,7 @@ describe('WithdrawEventPage', () => {
     vi.mocked(withdrawEventAction).mockResolvedValue({
       status: 'withdrawn',
       outcome: { deletedCount: 0, refused: [], unreachable: [] },
+      zone: 'Europe/Paris',
       playerPath: '/players/6b1f0c52-7d0e-4a53-9c1e-2f7a8b9c0d1e',
     });
 
