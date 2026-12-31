@@ -79,13 +79,35 @@ test.describe('an alert sheet', () => {
     await page.goto(history);
     await openFirst(page, sheetsOf(page, 'Closed').filter({ hasText: 'Confirmed' }));
     await expect(shownText(page, 'Closed')).toBeVisible();
-    await expect(blockHeadings(page).last()).toHaveText('Outcome');
+    await expect
+      .poll(async () => {
+        const headings = await blockHeadings(page).allTextContents();
+        return headings.slice(-2);
+      })
+      .toStrictEqual(['Outcome', 'Updates']);
     await expect(shownText(page, 'Confirmed')).toBeVisible();
     await expect(shownText(page, '+0.50')).toBeVisible();
 
     await page.goto(history);
     await openFirst(page, sheetsOf(page, 'Open').filter({ has: lateMark }));
     await expect(page.getByRole('button', { name: 'Late', exact: true })).toBeVisible();
+  });
+
+  test('[ALE-21] [ALE-28] reads in the updates of a sheet the source that its event gained, with the link to the event', async ({
+    page,
+    instance,
+  }) => {
+    const { alertSheet, event } = await instance.seed('own-lot2-event-everywhere');
+
+    await page.goto(`/alerts/${String(alertSheet.id)}`);
+
+    const updates = page.getByRole('list', { name: 'Updates', exact: true });
+    await expect(updates.getByRole('listitem')).toHaveCount(1);
+    await expect(updates.getByText('Source added', { exact: true })).toBeVisible();
+    await expect(updates.getByRole('link', { name: event.description })).toHaveAttribute(
+      'href',
+      `/events/${String(event.id)}`,
+    );
   });
 
   test('[CL-IHM-19] shows the page of a missing item for a number that no sheet has and for an address that names none', async ({
