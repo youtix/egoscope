@@ -62,12 +62,16 @@ async function openBlock(): Promise<HTMLElement> {
 const linesOf = () =>
   within(screen.getByRole('list', { name: 'Open alert sheets' })).getAllByRole('listitem');
 
+/** The label of a fact: the text of its button for a term that opens its definition. */
+const labelOf = (term: HTMLElement): string | null =>
+  (within(term).queryByRole('button') ?? term).textContent;
+
 /** The facts of a line: each label and the text of its value. */
 function factsOf(line: HTMLElement): readonly (readonly [string | null, string | null])[] {
   const values = within(line).getAllByRole('definition');
   return within(line)
     .getAllByRole('term')
-    .map((term, index) => [term.textContent, values[index]?.textContent ?? null] as const);
+    .map((term, index) => [labelOf(term), values[index]?.textContent ?? null] as const);
 }
 
 /** The value that the line writes under `label`, or null when it writes none. */
