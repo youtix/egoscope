@@ -41,9 +41,12 @@ export type { DispatchContext, DispatchOutcome } from './dispatch';
 export { discardRefused } from './dispatch-discards';
 export { nextDueAt } from './dispatch-due';
 // delivery.ts: sendTest, deliver, purgeExpired
-// event-messages.ts: discardPendingFor, deleteMessagesAbout, countSentAbout
+// event-messages.ts: discardPendingFor, countSentAbout
 export { discardPendingFor } from './event-messages';
 export type { DiscardCause, DiscardTarget } from './event-messages';
+// delete-messages.ts: deleteMessagesAbout
+export { deleteMessagesAbout } from './delete-messages';
+export type { DeletionOutcome, MessageLeft, SentMessage } from './delete-messages';
 // message-references.ts: addEventToPendingMessages, moveEventReferences, moveCaseReferences, onCalendarEventDropped
 export {
   addEventToPendingMessages,
