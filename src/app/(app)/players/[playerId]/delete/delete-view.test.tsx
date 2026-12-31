@@ -44,6 +44,7 @@ const DELETION: PlayerDeletionProps = {
   version: VERSION,
   counts: { events: 2, cases: 1, requests: 0 },
   horizon: '56 days',
+  lines: [],
 };
 const DELETED: PlayerDeletionState = {
   status: 'deleted',
@@ -205,6 +206,28 @@ describe('what the owner reads before a deletion', () => {
       'Exports you already downloaded keep his data; deleting them is up to you.',
       'The deletion cannot be undone. The count of withdrawn events, which names nobody, grows by the number of his events.',
     ]);
+  });
+
+  it('[JOU-24] [DSN-27] [DSN-28] [CL-DSN-19] shows in Lot 2 the sheets and the articles after the requests, as numbers, and the messages that mention the player first among the limits, and passes axe', async () => {
+    const lines = [
+      { kind: 'messages', sentCount: 1 },
+      { kind: 'alertSheets', erasedCount: 2, keptCount: 0 },
+      { kind: 'articles', erasedCount: 1, keptCount: 3 },
+    ] as const;
+    const { container, refreshedWith } = shown();
+    refreshedWith(<PlayerDeletion {...DELETION} lines={lines} />);
+
+    expect(disappearing().slice(3)).toStrictEqual([
+      ['Backtest request', '0 requests'],
+      ['Alert sheet', '2 sheets erased whole, with their entries in the alert history.'],
+      ['Article', '1 article erased. 3 articles kept for another event.'],
+    ]);
+    const limits = screen.getAllByRole('listitem').map((item) => item.textContent);
+    expect(limits).toHaveLength(4);
+    expect(limits[0]).toBe(
+      '1 message already sent mentions this player. Telegram may refuse to delete the older ones; they then stay in the chat for you to delete.',
+    );
+    expect(await violations(container)).toStrictEqual([]);
   });
 
   it('[IHM-15] [CL-IHM-26] gives each glossary term, at its first label, the button that opens its definition', () => {

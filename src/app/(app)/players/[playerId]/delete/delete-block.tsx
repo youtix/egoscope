@@ -37,7 +37,7 @@ export async function DeleteBlock({
   }
   const preview = await previewPlayerDeletion(database.db, playerId);
   if (preview.ok) {
-    const { displayName, rowVersion, eventCount, caseCount, requestCount, horizonDays } =
+    const { displayName, rowVersion, eventCount, caseCount, requestCount, horizonDays, lines } =
       preview.value;
     return (
       <PlayerDeletion
@@ -45,6 +45,7 @@ export async function DeleteBlock({
         version={rowVersion}
         counts={{ events: eventCount, cases: caseCount, requests: requestCount }}
         horizon={formatDuration(horizonDays * DAY_MS)}
+        lines={lines}
       />
     );
   }
