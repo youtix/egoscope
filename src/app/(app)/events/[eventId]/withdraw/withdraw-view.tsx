@@ -13,7 +13,7 @@ import {
 } from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
-import { TelegramOutcome } from '@/lib/screen-parts';
+import { erasedItems, sentMessageCount, TelegramOutcome } from '@/lib/screen-parts';
 import {
   Card,
   ConfirmDialog,
@@ -24,11 +24,11 @@ import {
   Notice,
   TextLink,
 } from '@/lib/ui';
-import { definition, sentence } from '@/lib/wording';
+import { definition, formatCount, sentence } from '@/lib/wording';
 
 import type { WithdrawalState } from './schema';
 import type { DefinitionItem } from '@/lib/ui';
-import type { WithdrawalPreview } from '@/lib/withdrawal';
+import type { PreviewLine, WithdrawalPreview } from '@/lib/withdrawal';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
@@ -110,14 +110,21 @@ export type EventWithdrawalProps = Readonly<{
   importDraftOf: string | null;
   /** The fingerprint horizon, "56 days", and the day it ends for a withdrawal made now, both written. */
   horizon: Readonly<{ length: string; end: string }>;
+  /** What each Lot 2 area reaches, none while Lot 2 is not active (CL-DSN-23). */
+  lines: readonly PreviewLine[];
 }>;
 
 /**
  * What disappears with the event (DSN-27, DSN-28): a calendar-derived event has no source
  * and no import, and no correction but those of its context (CL-DSN-20); only an import
- * brings a historical event; an event in no case has no case line.
+ * brings a historical event; an event in no case has no case line. In Lot 2, the alert sheets
+ * and the articles that it reaches.
  */
-function whatDisappears({ event, heldCase }: EventWithdrawalProps): readonly DefinitionItem[] {
+function whatDisappears({
+  event,
+  heldCase,
+  lines,
+}: EventWithdrawalProps): readonly DefinitionItem[] {
   const isDerived = event.origin === 'calendar';
   return [
     { term: <GlossaryTerm term="event" />, key: 'event', details: event.description },
@@ -141,6 +148,7 @@ function whatDisappears({ event, heldCase }: EventWithdrawalProps): readonly Def
               : sentence('sensitiveData.caseErased'),
           },
         ]),
+    ...erasedItems(lines),
     {
       term: sentence('interface.correctionHistory'),
       details: isDerived
@@ -164,10 +172,14 @@ function Limits({
   heldCase,
   importDraftOf,
   horizon,
+  lines,
 }: Readonly<EventWithdrawalProps>): ReactNode {
+  const messageCount = sentMessageCount(lines);
   return (
     <ul className="flex list-disc flex-col gap-2 pl-5">
-      {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2-limits adds --- */}
+      {messageCount > 0 && (
+        <li>{sentence('sensitiveData.limitMessages', { n: formatCount(messageCount) })}</li>
+      )}
       <li>{sentence('sensitiveData.limitBackups', { horizon: horizon.length })}</li>
       <li>{sentence('sensitiveData.limitExports')}</li>
       <li>{sentence('sensitiveData.limitDevices')}</li>
