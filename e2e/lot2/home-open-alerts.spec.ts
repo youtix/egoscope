@@ -30,7 +30,7 @@ test.describe('a notified alert found without its message', () => {
     assertNoBettingWords(await page.getByRole('main').innerText());
     await link.click();
 
-    await expect(page).toHaveURL(/\/alerts\/\d+$/u);
+    await expect(page).toHaveURL(`/alerts/${name.replace('Sheet no. ', '')}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Alert sheet' })).toBeVisible();
 
     await page.goto('/alerts');

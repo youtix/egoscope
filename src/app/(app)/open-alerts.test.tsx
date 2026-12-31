@@ -16,6 +16,7 @@ import {
   insertSheetSection,
   insertSheetSnapshot,
   leaguePlayerId,
+  setOwnerParam,
   teamOneGameOn,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
@@ -112,6 +113,7 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
     isStartTimeTbd?: boolean;
     /** What the sheet holds at issue: a frozen profile, unless still computed or without a case. */
     profile?: 'frozen' | 'pending' | 'none';
+    producedAt?: AlertSheetRow['producedAt'];
   }>;
 
   /** A sheet of `shape`, of the media storm, its expected game and its profile at issue; gives its path. */
@@ -125,7 +127,7 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
     } = shape;
     const { id } = await insertAlertSheet(db, {
       playerId,
-      overrides: { ...columns, producedAt: new Date(PRODUCED) },
+      overrides: { producedAt: new Date(PRODUCED), ...columns },
     });
     const section = await insertSheetSection(db, {
       alertSheetId: id,
@@ -182,8 +184,12 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
   });
 
   it('[IHM-19] [CL-IHM-22] lists the open sheets only, nearest tip-off first, then those with no known game, the highest number first', async () => {
-    // The later game is seeded first, under the lower number.
-    const later = await sheet({ gameDay: SECOND_DAY });
+    // The later game is seeded first, under the lower number, and produced last: neither the
+    // numbers nor the production instants are in the order of the tip-offs.
+    const later = await sheet({
+      gameDay: SECOND_DAY,
+      producedAt: new Date(PRODUCED + HOUR_MS),
+    });
     const sooner = await sheet({ gameDay: FIRST_DAY });
     // Two with no known game, produced at one instant: the higher number first.
     const firstUnknown = await sheet();
@@ -225,6 +231,24 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
       factOf(unknown, 'Time remaining'),
     ]).toStrictEqual(['Ansel Varga', 'in 3 days', 'Schedule not published', null]);
     assertNoBettingWords(document.body.textContent);
+  });
+
+  it('[IHM-19] [ALE-15] writes the expected game and counts the time remaining in the owner zone', async () => {
+    await sheet({ gameDay: FIRST_DAY });
+    await sheet({ gameDay: SECOND_DAY, isStartTimeTbd: true });
+    await setOwnerParam(db, 'display.timeZone', 'America/New_York');
+    // 1 h 20 before the first game: already Wednesday in Paris, still Tuesday in New York.
+    await setClockBeforeFirstGame(HOUR_MS + HOUR_MS / 3);
+
+    await openBlock();
+
+    const [first, second] = linesOf();
+    assert.ok(first && second);
+    expect([
+      factOf(first, 'Expected game'),
+      factOf(first, 'Time remaining'),
+      factOf(second, 'Time remaining'),
+    ]).toStrictEqual(['Tuesday 10 November 2026, 19:30 New York time', 'in 1 h 20', 'in 3 days']);
   });
 
   it('[ALE-15] [CL-ALE-23] [CL-STA-14] counts a game whose time is to be determined in whole days to its US date, never in hours', async () => {
