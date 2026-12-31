@@ -364,6 +364,52 @@ describe('the erasers of the collection', { timeout: DATABASE_TEST_TIMEOUT_MS },
     ['eraseDetachedArticles', eraseDetachedArticles],
     ['eraseArticlesWithoutRole', eraseArticlesWithoutRole],
   ])(
+    '[COL-29] [DSN-34] [CL-TRV-10] %s erases the articles among more identifiers than one statement binds, with their traces and journal mentions',
+    async (_name, eraser) => {
+      const given = [
+        await withoutRole(),
+        await withoutRole(),
+        await withoutRole(),
+        await withoutRole(),
+      ];
+      const notGiven = await withoutRole();
+      const all = [...given, notGiven];
+      await db
+        .insert(dedupTraces)
+        .values(all.map(({ link }) => ({ ...TRACE, linkSha256: digest(link) })));
+      const entry = {
+        category: 'user_action',
+        level: 'info',
+        messageKey: 'article.status',
+        lot2ObjectKind: 'article',
+      } as const;
+      await db.insert(journalEntries).values(all.map(({ id }) => ({ ...entry, lot2ObjectId: id })));
+      // One more than a statement binds: the four articles at the first place, the 1,000th,
+      // the 1,001st and the last, the others naming no article.
+      const ids = Array.from({ length: 65_536 }, (_, index) => 1_000_000 + index);
+      for (const [rank, place] of [0, 999, 1000, 65_535].entries()) {
+        ids[place] = given[rank]?.id ?? 0;
+      }
+
+      expect(await run(eraser, ids)).toStrictEqual(given.map(({ id }) => id));
+      expect(await db.select({ id: articles.id }).from(articles)).toStrictEqual([
+        { id: notGiven.id },
+      ]);
+      expect(await db.select({ link: dedupTraces.linkSha256 }).from(dedupTraces)).toStrictEqual([
+        { link: digest(notGiven.link) },
+      ]);
+      const named = await db
+        .select({ id: journalEntries.lot2ObjectId })
+        .from(journalEntries)
+        .orderBy(asc(journalEntries.id));
+      expect(named).toStrictEqual([null, null, null, null, notGiven.id].map((id) => ({ id })));
+    },
+  );
+
+  it.each([
+    ['eraseDetachedArticles', eraseDetachedArticles],
+    ['eraseArticlesWithoutRole', eraseArticlesWithoutRole],
+  ])(
     '[COL-29] [DSN-34] %s leaves no row holding the erased article link or title, and keeps sources, daily counts, run counters and gaps',
     async (_name, eraser) => {
       const title = 'Lakeshore center quietly enters a rehabilitation clinic';

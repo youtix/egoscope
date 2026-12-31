@@ -87,6 +87,10 @@ const digest = (link: string): Uint8Array =>
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
 
+/** The digests in hexadecimal, sorted: Vitest reports a difference between two lists at once. */
+const sortedHex = (digests: readonly Uint8Array[]): string[] =>
+  digests.map((bytes) => hex(bytes)).toSorted((left, right) => left.localeCompare(right, 'en'));
+
 /** Saves the owner's value of a parameter over its version, in a transaction of its own. */
 async function save<K extends OverridableKey>(db: Database, change: ParamChange<K>) {
   return db.transaction(async (tx) => setParam(tx, change));
@@ -344,9 +348,7 @@ describe('the purge of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () 
         digest(`https://news.example.test/stories/many-${String(index)}`),
       );
       expect(written).toHaveLength(MORE_THAN_ONE_INSERT_HOLDS);
-      expect(new Set(written.map((trace) => hex(trace.digest)))).toStrictEqual(
-        new Set(expected.map((bytes) => hex(bytes))),
-      );
+      expect(sortedHex(written.map((trace) => trace.digest))).toStrictEqual(sortedHex(expected));
     });
 
     it('[COL-38] selects by the status too: a clock on an article to analyze, which the database refuses, does not delete it', async () => {
