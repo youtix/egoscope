@@ -332,7 +332,7 @@ describe('eraseEventData', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     ]);
     await article('unrelated', [
       { playerId: PLAYER, results: [[below('own'), superseded('into-other', otherEventId)]] },
-      { playerId: SECOND, results: [[designating('names-other', otherEventId)]] },
+      { playerId: SECOND, results: [[designating('names-other', otherEventId)], []] },
     ]);
 
     await erase();
@@ -351,7 +351,7 @@ describe('eraseEventData', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         ['unrelated', PLAYER, 'classified'],
         ['unrelated', SECOND, 'classified'],
       ],
-      results: 4,
+      results: 5,
       facts: ['other', 'proposal', 'own', 'into-other', 'names-other'],
       attachments: [['designated', otherEventId]],
     });
@@ -383,7 +383,7 @@ describe('eraseEventData', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       {
         playerId: SECOND,
         results: [
-          [below('named-below'), waiting('named-waiting')],
+          [below('named-below'), waiting('named-waiting'), attached('named-other', otherEventId)],
           [superseded('named-superseded'), designating('names-event', eventId)],
         ],
       },
@@ -401,7 +401,7 @@ describe('eraseEventData', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(await left()).toStrictEqual({
       articles: [
         ['shared', 'attached', 'below_coverage_threshold', 'below_threshold'],
-        ['named', 'not_relevant', 'below_coverage_threshold', 'below_threshold'],
+        ['named', 'attached', 'below_coverage_threshold', 'below_threshold'],
         ['by-third', 'attached'],
       ],
       parts: [
@@ -417,11 +417,13 @@ describe('eraseEventData', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         'second-below',
         'other',
         'named-waiting',
+        'named-other',
         'player-elsewhere',
         'third-other',
       ],
       attachments: [
         ['shared', otherEventId],
+        ['named', otherEventId],
         ['by-third', otherEventId],
       ],
     });
