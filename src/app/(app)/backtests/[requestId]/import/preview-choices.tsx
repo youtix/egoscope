@@ -8,7 +8,7 @@ import {
   DuplicateAnswer,
   SplitTypeChoice,
 } from './preview-decisions';
-import { EventPair } from './preview-duplicates';
+import { EventPair, isDetected } from './preview-duplicates';
 import { PreviewEvents } from './preview-events';
 import { PREVIEW_FIELDS } from './preview-fields';
 import { InconsistentSource, PreviewSpotCheck } from './preview-spot-check';
@@ -52,9 +52,15 @@ function drawnBeside(event: PreviewEvent): readonly number[] {
  * given. One pair can hold two decisions, each in its own field: whether both report the same
  * fact, asked of a possible duplicate (IMP-25), and "Distinct events", offered to a duplicate
  * (IMP-26). A decision already given keeps its field whatever the pair has become (IHM-29);
- * a duplicate that "Same fact" made is undone by that question alone.
+ * a duplicate that "Same fact" made is undone by that question alone. A detected event is
+ * never added a second time, so its pair never offers "Distinct events", even when that
+ * answer was sent by hand (IMP-27).
  */
-function PairAnswer({ event, playerEventId, choices: { decisions } }: PairProps): ReactNode {
+function PairAnswer({
+  event,
+  playerEventId,
+  choices: { decisions, savedEvents },
+}: PairProps): ReactNode {
   const { position } = event;
   const given = decisions.answers
     .filter((each) => each.position === position && each.playerEventId === playerEventId)
@@ -64,12 +70,14 @@ function PairAnswer({ event, playerEventId, choices: { decisions } }: PairProps)
   const isDrawn = drawnBeside(event).includes(playerEventId);
   const isDuplicate = isDrawn && event.outcome === 'duplicate_not_added';
   const isPossible = isDrawn && !isDuplicate;
+  const saved = savedEvents.find((each) => each.playerEventId === playerEventId);
+  const canBeKept = saved === undefined || !isDetected(saved);
   return (
     <>
       {(isPossible || fact !== undefined) && (
         <DuplicateAnswer name={PREVIEW_FIELDS.answer(position, playerEventId)} chosen={fact} />
       )}
-      {(isKept || (isDuplicate && fact !== 'same_fact')) && (
+      {canBeKept && (isKept || (isDuplicate && fact !== 'same_fact')) && (
         <DistinctEvents
           name={PREVIEW_FIELDS.keepAsDistinct(position, playerEventId)}
           isChosen={isKept}
@@ -180,9 +188,9 @@ function EventChoices({ event, choices }: EventProps): ReactNode {
  * IMP-37, IHM-29). It fills a form, which it neither draws nor sends: each field is named by
  * `PREVIEW_FIELDS` and starts at the decision that the preview was computed with. Every such
  * decision keeps a field that shows it, whatever its event has become, so that the form sent
- * untouched gives back the same decisions, but the three that no check reads: the mode, which
- * the form places; a verdict on a source no longer drawn; and a chosen type that the split no
- * longer offers. It holds no state: the form gives a new `key` for a new preview.
+ * untouched gives back the same decisions, but the four that no check follows: the mode, which
+ * the form places; a verdict on a source no longer drawn; a chosen type that the split no
+ * longer offers; and "Distinct events" on a detected event (IMP-27). It holds no state: the form gives a new `key` for a new preview.
  */
 export function PreviewChoices(props: PreviewChoicesProps): ReactNode {
   const { preview, readEvents, typeNames, savedEvents, context, timeZone, blockTitles } = props;
