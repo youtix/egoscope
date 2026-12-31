@@ -275,8 +275,10 @@ describe('the caveats that a section’s values bring', { timeout: DATABASE_TEST
       overrides: { injuryReturn: 'yes', injuryReturnOrigin: 'classification' },
     });
     await insertSheetEvent(db, { sectionId, playerEventId: event.id });
-    const context = { kind: 'known_context', knownContextReasons: ['high_stakes'] } as const;
-    await insertSheetCaveat(db, { alertSheetId: sheet.id, overrides: context });
+    await insertSheetCaveat(db, {
+      alertSheetId: sheet.id,
+      overrides: { kind: 'known_context', knownContextReasons: ['high_stakes'] },
+    });
     for (const kind of ['several_events', 'late_sheet'] as const) {
       await insertSheetCaveat(db, { alertSheetId: sheet.id, overrides: { kind } });
     }
