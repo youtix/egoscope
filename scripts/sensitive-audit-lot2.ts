@@ -3,7 +3,7 @@
  * the unit suite alone: it holds the columns of the tables that the five Lot 2 files of the data
  * model describe to the rules of the audit of the core tables, with what Lot 2 alone may store:
  * the classes EX and OW, two digests and the excerpt of an article. A later column of those
- * tables without a class there fails by itself, as does any new column of `articles`.
+ * tables without a class of theirs there fails by itself, as does any new column of `articles`.
  */
 import { eq, sql } from 'drizzle-orm';
 import { integer, pgSchema, text } from 'drizzle-orm/pg-core';
@@ -27,6 +27,10 @@ const constraints = pgSchema('pg_catalog').table('pg_constraint', {
   conname: text('conname').notNull(),
   contype: text('contype').notNull(),
 });
+
+// The classes that the tables of Lot 2 use. A birthday, a secret, the withdrawal ledger and a
+// draft stay in the core tables, which the other audit holds.
+const CLASSES: ReadonlySet<string> = new Set(['—', 'PR', 'PI', 'EV', 'TX', ...LOT2_CLASSES]);
 
 // The title that the Lot 2 files give the first column of their tables; the reader knows the
 // lower case of the core files.
@@ -97,11 +101,11 @@ const TEXTS: readonly string[] =
 /** The data model as the five Lot 2 files describe it, the tables of the core files left out. */
 export function readLot2Model(): DataModel {
   const model = parseModel({
-    readme: read(['README']),
+    readme: '',
     core: read(LOT2_FILES).replaceAll(TITLE, '| column '),
     lot2: read(CORE_FILES),
   });
-  return { ...model, classes: new Set([...model.classes, ...LOT2_CLASSES]) };
+  return { ...model, classes: CLASSES };
 }
 
 /** The definition of every `CHECK` of a migrated database, by the name of its constraint. */

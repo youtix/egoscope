@@ -44,6 +44,14 @@ const without = (columns: readonly SchemaColumn[], name: string) =>
 const unknownArticleColumn = (column: string) =>
   `articles.${column}: not the columns that the audit knows`;
 
+const unknownClass = (name: string, written: string) =>
+  `${name}: ${written} is not a class of the core tables`;
+
+// A binary column that the schema does not hold, and what the two audits say of it.
+const BINARY_NAME = 'article_parts.link_bytes';
+const NO_HASH = `${BINARY_NAME}: a binary column that is no hash of class WL or SE`;
+const NO_DIGEST = `${BINARY_NAME}: a binary column that is no digest of Lot 2`;
+
 const column = z.object({ nullable: z.string() });
 const nullability = z.object({ rows: z.array(column) });
 
@@ -126,15 +134,52 @@ describe('the audit of the Lot 2 tables', { timeout: DATABASE_TEST_TIMEOUT_MS },
     ]);
   });
 
-  it.each(['—', 'EV', 'WL', 'SE'])(
-    '[DSN-18] fails on a binary column of class %s that is no digest',
+  it('[DSN-18] [DSN-14] [DSN-15] sets aside the table of the attachments alone', async () => {
+    const { model, columns, checks } = await real();
+    // The last one: a column of the set-aside table is judged like any other.
+    const names = [
+      'player_relatives.id',
+      'player_injuries.id',
+      'event_photos.id',
+      'article_attachments.photo',
+    ];
+    const added = [...columns, ...names.map((name) => forged(name, 'integer'))];
+    expect(auditLot2(described(model, '—', ...names), added, checks)).toStrictEqual([
+      'player_relatives: a table meant for a private person (DSN-18)',
+      'player_injuries: a table meant for health (DSN-15)',
+      'event_photos: a table meant for media (DSN-18)',
+      'article_attachments.photo: a column meant for media (DSN-18)',
+    ]);
+  });
+
+  it.each(['BD', 'SE', 'WL', 'DR'])(
+    '[DSN-18] fails on a column of class %s, which no table of Lot 2 uses',
     async (written) => {
       const { model, columns, checks } = await real();
-      const added = [...columns, forged('articles.link_bytes', 'bytea')];
-      const rows = described(model, written, 'articles.link_bytes');
-      expect(auditLot2(rows, added, checks)).toContain(
-        'articles.link_bytes: a binary column that is no digest of Lot 2',
-      );
+      const added = [...columns, forged('article_parts.note')];
+      expect(
+        auditLot2(described(model, written, 'article_parts.note'), added, checks),
+      ).toStrictEqual([unknownClass('article_parts.note', written)]);
+    },
+  );
+
+  it.each([
+    ['—', [NO_HASH, NO_DIGEST]],
+    ['EV', [NO_HASH, NO_DIGEST]],
+    ['OW', [NO_HASH, NO_DIGEST]],
+    [
+      'PR',
+      [NO_HASH, NO_DIGEST, `${BINARY_NAME}: not the columns of class PR that the audit knows`],
+    ],
+    ['WL', [unknownClass(BINARY_NAME, 'WL'), NO_DIGEST]],
+    ['SE', [unknownClass(BINARY_NAME, 'SE'), NO_DIGEST]],
+  ])(
+    '[DSN-18] fails on a binary column of class %s that is no digest',
+    async (written, findings) => {
+      const { model, columns, checks } = await real();
+      const added = [...columns, forged(BINARY_NAME, 'bytea')];
+      const rows = described(model, written, BINARY_NAME);
+      expect(auditLot2(rows, added, checks)).toStrictEqual(findings);
     },
   );
 
