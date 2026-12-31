@@ -56,7 +56,7 @@ async function detected(
 async function follow(
   db: Database,
   source: LeaguePlayer,
-  overrides: NonNullable<Parameters<typeof insertPlayer>[1]>['overrides'],
+  overrides: NonNullable<NonNullable<Parameters<typeof insertPlayer>[1]>['overrides']>,
 ): Promise<void> {
   await insertPlayer(db, { source, overrides });
 }
