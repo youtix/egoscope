@@ -37,13 +37,32 @@ import type { Transaction } from '@/lib/db';
 import type { Result } from '@/lib/result';
 import type { ProfileDetail } from '@/lib/sensitivity';
 
+/** One event of a sheet as its closure reads it. */
+type ClosingEvent = Readonly<{
+  sheetEventId: number;
+  sectionKind: (typeof alertSheetSections.$inferSelect)['kind'];
+  outcomeId: number | null;
+  eventId: number;
+  caseId: number | null;
+  playerId: string;
+  eventTypeId: string;
+  detectedStatus: (typeof events.$inferSelect)['detectedStatus'];
+  caseStatus: (typeof cases.$inferSelect)['status'] | null;
+  measuredGameStartAt: Date | null;
+  isDismissed: boolean;
+}> &
+  ReturnType<typeof shownValuesOf>;
+
 /**
  * The events of a sheet as its closure reads them (ALE-26, ALE-27): each sheet event with
  * the kind of its section, its event, whether it is dismissed, its current case's status
  * and the scheduled start of that case's measured game, the live values its outcome would
  * show, and the outcome it already has, null without one.
  */
-async function closingEventsOf(tx: Transaction, sheetId: number) {
+export async function closingEventsOf(
+  tx: Transaction,
+  sheetId: number,
+): Promise<readonly ClosingEvent[]> {
   const rows = await tx
     .select({
       sheetEventId: alertSheetEvents.id,
@@ -68,8 +87,6 @@ async function closingEventsOf(tx: Transaction, sheetId: number) {
     .where(eq(alertSheetSections.alertSheetId, sheetId));
   return rows.map((row) => ({ ...row, isDismissed: row.detectedStatus === 'dismissed' }));
 }
-
-type ClosingEvent = Awaited<ReturnType<typeof closingEventsOf>>[number];
 
 /** The profile after the case, copied as the profiles give it in their default view (ALE-27, CL-ALE-12). */
 function profileSnapshotOf(outcomeId: number, profile: ProfileDetail) {

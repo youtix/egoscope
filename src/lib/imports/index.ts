@@ -29,6 +29,10 @@ export type {
 export type { SampledSource, SourceVerdict, SpotCheck, SpotCheckVerdict } from './preview-sample';
 export type { AttachmentOffer, TieOffer } from './preview-tie';
 
+// detected-duplicates.ts: detectedSources
+export { detectedSources } from './detected-duplicates';
+export type { DetectedSource } from './detected-duplicates';
+
 // save.ts: save
 export { save } from './save';
 export type { SaveAnswer } from './save';

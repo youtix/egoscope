@@ -33,14 +33,21 @@ const instant = (date: Date): EpochMs => toEpochMs(date.getTime());
 /**
  * What tells the owner how useful a source is (COL-11, CL-COL-21): over the rolling window,
  * the new articles per day and the shares kept by the prefilter, attached now and exactly
- * dated, each null when the window brought no new article; then the last successful read,
- * and the health with the instant since which the source has had it (COL-40).
+ * dated, each null when the window brought no new article; the window's sums behind these
+ * figures; then the last successful read, and the health with the instant since which the
+ * source has had it (COL-40).
  */
 export type SourceIndicators = Readonly<{
   newArticlesPerDay: number;
   prefilterKeptShare: number | null;
   attachedShare: number | null;
   exactlyDatedShare: number | null;
+  windowCounts: Readonly<{
+    newArticles: number;
+    prefilterKept: number;
+    attached: number;
+    exactlyDated: number;
+  }>;
   lastSuccessfulReadAt: EpochMs | null;
   health: PressSourceRow['healthStatus'];
   healthSince: EpochMs;
@@ -118,6 +125,7 @@ function indicatorsOf(
     prefilterKeptShare: shareOf(prefilterKept),
     attachedShare: shareOf(attached),
     exactlyDatedShare: shareOf(exactlyDated),
+    windowCounts: { newArticles, prefilterKept, attached, exactlyDated },
     lastSuccessfulReadAt: lastSuccessfulReadAt === null ? null : instant(lastSuccessfulReadAt),
     health: source.healthStatus,
     healthSince: instant(source.healthStatusChangedAt),

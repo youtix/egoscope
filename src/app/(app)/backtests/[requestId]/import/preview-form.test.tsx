@@ -347,6 +347,21 @@ describe('the form of a preview', { timeout: WHOLE_PREVIEW_TIMEOUT_MS }, () => {
     }
     await expectAccessible(container);
   });
+
+  it('[IMP-27] [IMP-26] offers no "Distinct events" on a detected event, even sent by hand, and keeps the question on a possible duplicate', () => {
+    const { show } = shown(FREE);
+    const distinct = () => screen.queryByLabelText('Distinct events');
+    expect(distinct()).toBeInTheDocument();
+    const state = { detectedStatus: 'dismissed', sources: [] } as const;
+    const referenceDate = { at: toEpochMs(0), precision: 'exact' } as const;
+    const answer = { position: 6, playerEventId: 41, answer: 'keep_as_distinct' } as const;
+    show({
+      savedEvents: [41, 42].map((id) => ({ ...saved(id), ...state, referenceDate })),
+      decisions: { ...DECISIONS, answers: [...DECISIONS.answers, answer] },
+    });
+    expect(distinct()).not.toBeInTheDocument();
+    expect(screen.getByText(DUPLICATE_QUESTION)).toBeInTheDocument();
+  });
 });
 
 describe('the save of an untouched preview', { timeout: WHOLE_PREVIEW_TIMEOUT_MS }, () => {
