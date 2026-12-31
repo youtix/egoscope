@@ -126,6 +126,11 @@ export type {
 // erase.ts: eraseEventData, erasePlayerJobs
 export { eraseEventData, erasePlayerJobs } from './erase';
 export type { ErasureCause } from './erase';
+
+// rebuilt-case.ts: rebuiltCaseOf
+export { rebuiltCaseOf } from './rebuilt-case';
+export type { RebuiltCase } from './rebuilt-case';
+
 // valid-case-totals.ts, for the list of followed players: withValidCaseTotal
 export { withValidCaseTotal } from './valid-case-totals';
 
