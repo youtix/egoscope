@@ -1,11 +1,14 @@
 import 'server-only';
 
 import { requestDerivation } from '@/lib/calendar-events';
+import { reprefilterForPlayer } from '@/lib/detection';
 import { confirmMapping, markMappingToEstablish, requestHistory } from '@/lib/games';
+import { isLotActive } from '@/lib/navigation';
 import { add } from '@/lib/players';
 import { mapResult, ok } from '@/lib/result';
 
 import type { DerivationRefusal } from '@/lib/calendar-events';
+import type { ArticleStatusRefusal } from '@/lib/collection';
 import type { Transaction } from '@/lib/db';
 import type { ConfirmRefusal, MappingEstablished } from '@/lib/games';
 import type { AddRefusal, NewNameVariant } from '@/lib/players';
@@ -31,7 +34,7 @@ export type AdditionSaved = Readonly<{ playerId: string; runs: RunsToRequest }>;
 type IdentityRefusal = ConfirmRefusal | MappingEstablished | DerivationRefusal;
 
 /** Why an addition is refused, as the operation that refused it says it. */
-export type AdditionRefusal = AddRefusal | IdentityRefusal;
+export type AdditionRefusal = AddRefusal | IdentityRefusal | ArticleStatusRefusal;
 
 /**
  * Confirms the identity chosen and records the full derivation of his calendar, or records
@@ -63,7 +66,8 @@ async function settleIdentity(
  * (JOU-05); then the identity confirmed, refused when another followed player has it
  * (CA-JOU-08, CL-JOU-04), with the derivation of his calendar, or his mapping to establish;
  * then the seasons of his career, of which a stats source that is not configured queues
- * none and refuses nothing (CA-JOU-07). It creates no backtest request (JOU-07). A refusal
+ * none and refuses nothing (CA-JOU-07). It creates no backtest request (JOU-07). Last, while
+ * Lot 2 is active, the recent kept articles are read again for him (DET-07). A refusal
  * comes back as it was given, and the caller must return it, so that the transaction rolls
  * back whole. It asks for no run itself: it answers the ones to request after the commit.
  */
@@ -81,6 +85,12 @@ export async function addPlayerIn(
     return identity;
   }
   const history = await requestHistory(tx, { playerId, pendingCaseDays: [] });
+  if (isLotActive(2)) {
+    const reprefiltered = await reprefilterForPlayer(tx, playerId);
+    if (!reprefiltered.ok) {
+      return reprefiltered;
+    }
+  }
   const isHistoryQueued = history.ok && history.value.length > 0;
   return ok({
     playerId,

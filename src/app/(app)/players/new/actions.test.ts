@@ -34,6 +34,7 @@ import { NOTHING_SHOWN } from './schema';
 import type { AddPlayerAction } from './add-player-form';
 import type { AddPlayerState } from './schema';
 import type { Database, Transaction } from '@/lib/db';
+import type { reprefilterForPlayer as ReprefilterForPlayer } from '@/lib/detection';
 import type { PlayerStatus } from '@/lib/players';
 import type { Result } from '@/lib/result';
 
@@ -57,6 +58,13 @@ vi.mock(import('@/lib/stats-source'), async (importOriginal) => ({
 // Called once a real transaction of the action has committed: its call order, beside those of
 // `refresh` and `requestRun`, tells which came first.
 const committed = vi.hoisted(() => vi.fn());
+// Made to refuse once by the test of the re-prefilter's refusal, the real one otherwise.
+const reprefilterForPlayer = vi.hoisted(() => vi.fn<typeof ReprefilterForPlayer>());
+vi.mock(import('@/lib/detection'), async (importOriginal) => {
+  const actual = await importOriginal();
+  reprefilterForPlayer.mockImplementation(actual.reprefilterForPlayer);
+  return { ...actual, reprefilterForPlayer };
+});
 vi.mock(import('@/lib/db'), async (importOriginal) => {
   const original = await importOriginal();
   return {
@@ -453,6 +461,22 @@ describe('the actions of the add-a-player screen', { timeout: DATABASE_TEST_TIME
     const answer = await submit(addPlayer, formOf({ team: await teamSent(db) }));
 
     expect(answer.state).toStrictEqual({ ...NOTHING_SHOWN, message: FULL_LIST });
+    expect(await written(db)).toStrictEqual(before);
+    expect(hasFollowedUp()).toBe(false);
+  });
+
+  it('[JOU-09] [DET-07] addPlayer says that it cannot add the player when the re-prefilter refuses, stores nothing and asks for no run', async () => {
+    await seedIdentities(db, A);
+    const form = formOf({ team: await teamSent(db), identity: refOf(A) });
+    const before = await written(db);
+    reprefilterForPlayer.mockResolvedValueOnce(err('article_not_found'));
+    vi.resetModules();
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    const atLot2 = await import('./actions');
+
+    const answer = await submit(atLot2.addPlayer, form);
+
+    expect(answer.state).toStrictEqual({ ...NOTHING_SHOWN, message: NOT_STORED });
     expect(await written(db)).toStrictEqual(before);
     expect(hasFollowedUp()).toBe(false);
   });
