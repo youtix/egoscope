@@ -108,11 +108,23 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('incidents/hide', 'incident_hidden'),
   ...provenBy('incidents/lifecycle', 'warning_opened', 'reminder_opened'),
   ...provenBy(
+    'notifications/delivery-cap',
+    'telegram_message_sent',
+    'telegram_service_message_sent',
+    'telegram_service_message_discarded',
+    'telegram_daily_cap_reached',
+  ),
+  ...provenBy(
     'notifications/dispatch-write',
     'telegram_message_deferred',
     'telegram_message_grouped',
   ),
   ...provenBy('notifications/event-messages', 'telegram_message_discarded'),
+  ...provenBy(
+    'notifications/link-break',
+    'telegram_message_failed',
+    'telegram_service_message_failed',
+  ),
   ...provenBy(
     'notifications/linking',
     'telegram_link_code_refused',
@@ -157,14 +169,6 @@ export const JOURNAL_KINDS: Readonly<Record<JournalMessageKey, KindStanding>> = 
   ...provenBy('taxonomy/validate', 'type_validated'),
   ...provenBy('taxonomy/withdrawal', 'type_withdrawn', 'type_reactivated'),
   // Lot 2, still to come: the audits of its areas prove them (TEL-34).
-  ...toCome(
-    '#980',
-    'telegram_message_sent',
-    'telegram_service_message_sent',
-    'telegram_service_message_discarded',
-    'telegram_daily_cap_reached',
-  ),
-  ...toCome('#221', 'telegram_message_failed', 'telegram_service_message_failed'),
   ...toCome('#981', 'telegram_test_message_failed'),
   ...toCome('#154', 'alert_sheet_produced'),
   ...toCome('#218', 'alert_sheet_event_added'),
