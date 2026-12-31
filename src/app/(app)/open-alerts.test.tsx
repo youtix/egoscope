@@ -215,7 +215,7 @@ describe('the open-alerts block of Home', { timeout: DATABASE_TEST_TIMEOUT_MS },
       ['Expected game', 'Wednesday 11 November 2026, 01:30 Paris time — Tuesday evening in the US'],
       ['Time remaining', 'in 3 h 20'],
     ]);
-    expect(first).toHaveTextContent(
+    expect(second).toHaveTextContent(
       'Verdictpossible, increaseProfile confidenceMedium7 valid cases',
     );
     expect([
