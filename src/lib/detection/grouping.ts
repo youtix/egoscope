@@ -36,21 +36,27 @@ import type { DetectedEvent } from '@/lib/events';
 
 /**
  * What grouping did with the result (DET-55, CL-DET-25): whether it is stored, the events
- * it created, for their routing, and the counts of its facts by what became of them.
+ * it created, for their routing, the existing events to which it attached the article, and
+ * the counts of its facts by what became of them.
  */
 export type Grouped = Readonly<{
   resultStored: boolean;
   eventIds: readonly number[];
+  attachedEventIds: readonly number[];
   eventsCreated: number;
   factsAttachedToExistingEvent: number;
   factsBelowCoverageThreshold: number;
   factsAlreadyReportedByBacktest: number;
 }>;
 
-/** What became of one fact: the count it joins, if any, and the event it created, if any. */
+/**
+ * What became of one fact: the count it joins, if any, the event it created, if any, and
+ * the existing event to which it attached the article, if it did.
+ */
 type Applied = Readonly<{
   counted: 'attached' | 'waiting' | 'reported' | null;
   eventId: number | null;
+  attachedEventId?: number;
 }>;
 
 /**
@@ -67,6 +73,7 @@ type Storing = Readonly<{
 const NOT_STORED: Grouped = {
   resultStored: false,
   eventIds: [],
+  attachedEventIds: [],
   eventsCreated: 0,
   factsAttachedToExistingEvent: 0,
   factsBelowCoverageThreshold: 0,
@@ -139,7 +146,7 @@ async function attachTo(
     attachedAt: new Date(now()),
   });
   await refreshEvent(tx, event, settings.thresholds);
-  return { counted: 'attached', eventId: null };
+  return { counted: 'attached', eventId: null, attachedEventId: eventId };
 }
 
 /**
@@ -214,7 +221,11 @@ async function applyAll(
   return applied;
 }
 
-/** The counts of the facts by what became of them, and the events created (DET-55). */
+/**
+ * The counts of the facts by what became of them, the events created (DET-55) and the
+ * existing events that gained the article, each once, since a second fact that designates
+ * one is superseded into it (CL-DET-03).
+ */
 function tally(applied: readonly Applied[]): Grouped {
   const count = (counted: Applied['counted']): number =>
     applied.filter((each) => each.counted === counted).length;
@@ -222,6 +233,7 @@ function tally(applied: readonly Applied[]): Grouped {
   return {
     resultStored: true,
     eventIds,
+    attachedEventIds: applied.flatMap(({ attachedEventId }) => attachedEventId ?? []),
     eventsCreated: eventIds.length,
     factsAttachedToExistingEvent: count('attached'),
     factsBelowCoverageThreshold: count('waiting'),
@@ -241,8 +253,8 @@ function tally(applied: readonly Applied[]): Grouped {
  * When a model's fact that would create an event matches a live withdrawal fingerprint,
  * nothing of the result is stored, which the caller then leaves alone: grouping erases it
  * with its facts before the transaction commits (CL-COL-16). The status of every article
- * whose facts changed is recomputed. Gives the events created, for their routing, and the
- * counts of the request's facts (DET-55).
+ * whose facts changed is recomputed. Gives the events created, for their routing, the
+ * existing events that gained the article, and the counts of the request's facts (DET-55).
  */
 export async function groupFacts(tx: Transaction, request: GroupingRequest): Promise<Grouped> {
   const source = await sourceOf(tx, request.resultId);

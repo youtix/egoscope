@@ -75,6 +75,7 @@ const COLUMNS: ModelFact = {
 };
 const FEUD_FACT: ModelFact = { ...COLUMNS, eventTypeId: FEUD, description: 'Two players argued.' };
 const NOTHING: Omit<Grouped, 'resultStored' | 'eventIds' | 'eventsCreated'> = {
+  attachedEventIds: [],
   factsAttachedToExistingEvent: 0,
   factsBelowCoverageThreshold: 0,
   factsAlreadyReportedByBacktest: 0,
@@ -291,6 +292,7 @@ describe(
         eventIds: [],
         eventsCreated: 0,
         ...NOTHING,
+        attachedEventIds: [eventId],
         factsAttachedToExistingEvent: 1,
       });
       const at16 = await resultAt(toEpochMs(TUESDAY_14 + 2 * HOUR_MS));
