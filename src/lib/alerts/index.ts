@@ -28,7 +28,10 @@ export type { SheetJoining } from './produce-sheet';
 export type { SnapshotDetail } from './snapshot-detail';
 // produce-pass.ts, produce-import.ts: produceForPass, produceAfterImport
 // complete-values.ts: completeProfileValues
-// update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
+// update-context.ts: addSource, onContextCorrected
+export { addSource, onContextCorrected } from './update-context';
+// update.ts: onExpectedGameChanged, refreshExpectedGames
+// update-status.ts, update-profile-marks.ts: onEventDismissed, onEventReinstated, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
 // close.ts: recordOutcomeChange, close
 export { close } from './close';
