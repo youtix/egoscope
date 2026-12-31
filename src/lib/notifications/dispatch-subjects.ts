@@ -6,15 +6,10 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 
 import { get as sheetDetail } from '@/lib/alerts';
 import { get as requestDetail } from '@/lib/backtests';
-import {
-  alertSheets,
-  alertSheetSections,
-  alertSheetUpdates,
-  backtestRequestEvents,
-  events,
-} from '@/lib/db';
+import { alertSheetUpdates, backtestRequestEvents, events } from '@/lib/db';
 import { results, trackedCase } from '@/lib/tracking';
 
+import { lockSubjects } from './dispatch-locks';
 import { dueDeadlineReminders, dueIncidentReminders, incidentFactMessages } from './reminders';
 
 import type { NotificationMessageRow } from './types';
@@ -89,19 +84,8 @@ async function requestSubject(tx: Transaction, requestId: number, at: EpochMs) {
   return { playerId: request.player.id, gameId, eventIds: await requestEvents(tx, [requestId]) };
 }
 
-/**
- * The sheet `sheetId`, read once its row and its sections' are held, so that an event that
- * joins it either commits before the read, which then sees it, or waits for this
- * transaction's commit, after which its own lookup finds the message (domain model §1.5).
- */
-async function lockedSheet(tx: Transaction, sheetId: number): Promise<AlertSheetDetail | null> {
-  await tx
-    .select({ id: alertSheetSections.id })
-    .from(alertSheets)
-    .innerJoin(alertSheetSections, eq(alertSheetSections.alertSheetId, alertSheets.id))
-    .where(eq(alertSheets.id, sheetId))
-    .orderBy(asc(alertSheetSections.id))
-    .for('update');
+/** The sheet `sheetId`, which `lockSubjects` holds; null if gone. */
+async function heldSheet(tx: Transaction, sheetId: number): Promise<AlertSheetDetail | null> {
   const sheet = await sheetDetail(tx, sheetId);
   return sheet.ok ? sheet.value : null;
 }
@@ -119,7 +103,7 @@ function sheetSubject(sheet: AlertSheetDetail): Omit<Subject, 'eventIds'> {
 
 /** The alert of the sheet `sheetId`, naming every event of the sheet (TEL-11). */
 async function alertSubject(tx: Transaction, sheetId: number): Promise<Subject | null> {
-  const sheet = await lockedSheet(tx, sheetId);
+  const sheet = await heldSheet(tx, sheetId);
   if (sheet === null) {
     return null;
   }
@@ -136,7 +120,7 @@ async function updateSubject(tx: Transaction, updateId: number): Promise<Subject
     .select({ alertSheetId, playerEventId })
     .from(alertSheetUpdates)
     .where(eq(alertSheetUpdates.id, updateId));
-  const sheet = entry === undefined ? null : await lockedSheet(tx, entry.alertSheetId);
+  const sheet = entry === undefined ? null : await heldSheet(tx, entry.alertSheetId);
   if (entry === undefined || sheet === null) {
     return null;
   }
@@ -268,13 +252,15 @@ function emittedAt(descriptor: Descriptor, facts: readonly PendingFact[]): Epoch
  * The messages that the facts `facts` of one pass may give at `at`, each judged at the instant
  * its fact was recorded (TEL-09 to TEL-15, TEL-25), and the pending end messages that a
  * reopening makes moot (CL-TEL-08). A fact whose subject is gone gives nothing; an incident of
- * a kind never notified gives nothing (STA-38, CL-TEL-17).
+ * a kind never notified gives nothing (STA-38, CL-TEL-17). It takes the players and the sheets
+ * of the facts, by `lockSubjects`, before it reads anything else of their subjects.
  */
 export async function draftsOf(
   tx: Transaction,
   facts: readonly PendingFact[],
   at: EpochMs,
 ): Promise<Readonly<{ drafts: readonly Draft[]; moot: readonly number[] }>> {
+  await lockSubjects(tx, facts);
   const incidentFacts = facts.filter(({ kind }) => isIncident(kind));
   const incidents =
     incidentFacts.length === 0
