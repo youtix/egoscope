@@ -5,6 +5,7 @@
 // then at 1.
 import 'server-only';
 
+import { eraseEventData as eraseDetectionData } from '@/lib/detection';
 import { isLotActive } from '@/lib/navigation';
 
 import type { EventEraser } from './erase-scope';
@@ -78,6 +79,7 @@ const LOT2_EVENT_ERASERS: readonly EventEraser[] = [
   // alerts
   // tracking
   // detection
+  eraseDetectionData,
 ];
 
 // The Telegram deletions (module map section 1.10), run before the erasure's transaction.
