@@ -1,8 +1,9 @@
 // The correspondences of a research result, shared by the check and the save, so that the
 // save recomputes exactly what the preview showed (IMP-25): the duplicates of the saved
-// historical events and within the result (IMP-26), the possible duplicates of a saved
-// event (CL-IMP-13), the accepted events that match a withdrawal (CL-IMP-28) and the
-// scope of a replacement (IMP-29, CL-IMP-20). Internal to the module, out of its barrel.
+// events, historical (IMP-26) or detected (IMP-27), and within the result (IMP-26), the
+// possible duplicates of a saved event (CL-IMP-13), the accepted events that match a
+// withdrawal (CL-IMP-28) and the scope of a replacement (IMP-29, CL-IMP-20). Internal to the
+// module, out of its barrel.
 import 'server-only';
 
 import { and, asc, between, eq, exists, or, sql } from 'drizzle-orm';
@@ -13,6 +14,9 @@ import { getParam } from '@/lib/params';
 import { classify, duplicatesInResult } from '@/lib/stats-engine';
 import { toEpochMs, toIsoDate } from '@/lib/time';
 
+import { detectedCandidates } from './detected-duplicates';
+
+import type { SavedEvent } from './detected-duplicates';
 import type { AcceptedEvent } from '@/lib/ai-exchange';
 import type { Database, Transaction } from '@/lib/db';
 import type { FingerprintSubject, HistoricalEvent } from '@/lib/events';
@@ -57,8 +61,9 @@ export type DuplicateSearch = Readonly<{
   /** The accepted events of the result, in the order of its list. */
   results: readonly ResultEvent[];
   /**
-   * The indexes in `results` of the duplicates of a saved event that the owner adds all
-   * the same, by the override "Distinct events" (`keep_as_distinct`, IMP-26).
+   * The indexes in `results` of the duplicates of a saved historical event that the owner
+   * adds all the same, by the override "Distinct events" (`keep_as_distinct`, IMP-26). It
+   * never adds the duplicate of a detected event (IMP-27).
    */
   keptAsDistinct: ReadonlySet<number>;
   /**
@@ -87,9 +92,6 @@ export type ResultMatch =
       possibleDuplicates: readonly number[];
       flagged: boolean;
     }>;
-
-/** A saved event as the correspondence compares it, with its identifier. */
-type SavedEvent = Readonly<{ playerEventId: number; compared: ComparedEvent }>;
 
 /**
  * A result event whose type is known, by its index in the result, as the correspondence
@@ -168,17 +170,20 @@ function savedOf(event: HistoricalEvent): SavedEvent {
 }
 
 /**
- * The saved events that a result event may correspond to (IMP-25): the player's historical
- * events, in the order recorded, but those that the same save deletes in a replacement;
- * never a calendar-derived event (CL-IMP-29) and, in Lot 1, no detected event.
+ * The saved events that a result event may correspond to (IMP-25), in the order recorded:
+ * the player's historical events, but those that the same save deletes in a replacement, and
+ * the player's detected events, the dismissed ones included, which no replacement deletes
+ * (IMP-27); never a calendar-derived event (CL-IMP-29).
  */
 async function candidates(db: Reader, search: DuplicateSearch): Promise<readonly SavedEvent[]> {
   const deleted = new Set(search.replacement?.types.flatMap((type) => type.playerEventIds));
   const recorded = await eventsOfPlayer(db, search.playerId);
-  // lot-2 detected events: the player's detected events join the candidates (IMP-27),
-  // filled by BI-imports-detected in detected-duplicates.ts.
-  return recorded.flatMap((event) =>
+  const historical = recorded.flatMap((event) =>
     event.origin !== 'historical' || deleted.has(event.playerEventId) ? [] : [savedOf(event)],
+  );
+  const detected = await detectedCandidates(db, recorded);
+  return [...historical, ...detected].toSorted(
+    (event, other) => event.playerEventId - other.playerEventId,
   );
 }
 
@@ -228,6 +233,29 @@ function savedDuplicatesOf(
 }
 
 /**
+ * For each result event that the save leaves out as the duplicate of a saved event, by its
+ * index, that saved event: the first one that it corresponds to or, once the owner kept it
+ * as a distinct event, the first detected one, since a detected event is never added a
+ * second time, whatever the owner answered on another (IMP-26, IMP-27).
+ */
+function leftOutOf(
+  typed: readonly TypedResult[],
+  saved: readonly SavedEvent[],
+  {
+    keptAsDistinct,
+    windowDays,
+  }: Readonly<{ keptAsDistinct: ReadonlySet<number>; windowDays: number }>,
+): ReadonlyMap<number, number> {
+  const detected = saved.filter(({ compared }) => compared.origin === 'detected');
+  const byDefault = typed.filter(({ index }) => !keptAsDistinct.has(index));
+  const kept = typed.filter(({ index }) => keptAsDistinct.has(index));
+  return new Map([
+    ...savedDuplicatesOf(byDefault, saved, windowDays),
+    ...savedDuplicatesOf(kept, detected, windowDays),
+  ]);
+}
+
+/**
  * For each event of `typed` that duplicates an earlier one of them (IMP-26, CL-IMP-13), by
  * its index in the result, the index of the event kept, the first of the list, which is
  * never itself such a duplicate, from `originals`, the engine's answer by position among
@@ -270,12 +298,13 @@ function chained(
  * CL-IMP-13, CL-IMP-28): each event against the earlier events of the result first, the
  * first of two corresponding events being kept, whatever is saved, so that the same result
  * pasted again adds nothing (IMP-28); then the first of each chain, by its own date and the
- * links of its whole chain, against his saved historical events, those that a replacement
- * deletes left out; both under the correspondence window
+ * links of its whole chain, against the player's saved events, historical and detected, the
+ * historical ones that a replacement deletes left out; both under the correspondence window
  * `imports.duplicateMaxDateGapDays` (CL-IMP-34), read once here, the withdrawal ledger
  * reading the same key for the fingerprints. A calendar-derived event and another player's
  * event are never candidates (CL-IMP-29). A possible duplicate exists only against a saved
- * event: two close events of the result of different types are both added.
+ * event: two close events of the result of different types are both added. The duplicate of a
+ * detected event is never added, even kept as distinct from a historical one (IMP-27, SUI-07).
  * Every event that the save would record is checked against the live fingerprints, the
  * duplicates of a saved event kept as distinct included; nothing is declined here
  * (ADR 0017), and nothing is written.
@@ -294,11 +323,9 @@ export async function findDuplicates(
   const resultOriginals = resultDuplicatesOf(typed, originals);
   const chains = chained(typed, originals);
   const savedOriginals = savedDuplicatesOf(chains, saved, windowDays);
-  const kept = chains.filter(
-    ({ index }) =>
-      !resultOriginals.has(index) &&
-      (!savedOriginals.has(index) || search.keptAsDistinct.has(index)),
-  );
+  const { keptAsDistinct } = search;
+  const leftOut = leftOutOf(chains, saved, { keptAsDistinct, windowDays });
+  const kept = chains.filter(({ index }) => !resultOriginals.has(index) && !leftOut.has(index));
   const fingerprints = await matchesWithdrawalFingerprint(
     db,
     kept.map((event) => event.subject),
@@ -328,7 +355,7 @@ export async function findDuplicates(
     if (resultOriginal !== undefined) {
       return { kind: 'result_duplicate', index: resultOriginal };
     }
-    const savedOriginal = savedOriginals.get(index);
+    const savedOriginal = leftOut.get(index);
     return savedOriginal === undefined
       ? { kind: 'awaiting_type' }
       : { kind: 'saved_duplicate', playerEventId: savedOriginal };

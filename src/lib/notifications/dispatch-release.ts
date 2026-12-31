@@ -21,23 +21,50 @@ type Deferred = Readonly<{
   isUrgent: boolean;
 }>;
 
-/** The deferred messages released at `at`, held, by the end of quiet hours each waits for. */
-async function releasedAt(tx: Transaction, at: EpochMs) {
+/**
+ * Holds the deferred messages whose end of quiet hours has come at `at`, but the catch-up: their
+ * event rows locked, then the messages, each FOR UPDATE in ascending id, each message judged
+ * again under its lock; locks nothing when none is due. An event row added to one of them
+ * between the two locks is not held, and the update that moves it takes it then: a dismissal of
+ * its event at that moment can wait for the release while the release waits for it, and
+ * Postgres ends one.
+ */
+async function holdDue(tx: Transaction, at: EpochMs) {
   const { id, kind, isUrgent, status, scheduledSendAt } = notificationMessages;
-  const due = lte(scheduledSendAt, new Date(at));
-  const rows = await tx
+  const due = and(eq(status, 'deferred'), ne(kind, 'catch_up'), lte(scheduledSendAt, new Date(at)));
+  const found = await tx.select({ id }).from(notificationMessages).where(due).orderBy(asc(id));
+  if (found.length === 0) {
+    return [];
+  }
+  const ids = found.map((message) => message.id);
+  const eventRows = notificationMessageEvents;
+  await tx
+    .select({ id: eventRows.id })
+    .from(eventRows)
+    .where(inArray(eventRows.messageId, ids))
+    .orderBy(asc(eventRows.id))
+    .for('update');
+  return tx
     .select({ id, kind, isUrgent, scheduledSendAt })
     .from(notificationMessages)
-    .where(and(eq(status, 'deferred'), ne(kind, 'catch_up'), due))
-    .orderBy(asc(scheduledSendAt), asc(id))
+    .where(and(due, inArray(id, ids)))
+    .orderBy(asc(id))
     .for('update');
+}
+
+/**
+ * The deferred messages released at `at`, held, by the end of quiet hours each waits for: the
+ * ends in order, and the messages of one end in ascending id.
+ */
+async function releasedAt(tx: Transaction, at: EpochMs) {
+  const rows = await holdDue(tx, at);
   const ends = new Map<number, Deferred[]>();
   for (const { scheduledSendAt: end, ...message } of rows) {
     // Every row read has its end: lte keeps no null.
     const key = Number(end);
     ends.set(key, [...(ends.get(key) ?? []), message]);
   }
-  return ends;
+  return [...ends].toSorted(([first], [second]) => first - second);
 }
 
 /**

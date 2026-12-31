@@ -21,17 +21,19 @@ import {
   insertPlayer,
   insertProfile,
   insertRequest,
+  insertSheetSection,
   insertTrend,
   MEDIA_STORM,
 } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
 
-import { freezeSection } from './snapshot-detail';
+import { didCompleteSection, freezeSection } from './snapshot-detail';
 
 import type { Database } from '@/lib/db';
 
 const AT = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const COMPUTED_AT = new Date(Date.UTC(2026, 10, 7, 9, 0));
+const AN_HOUR_LATER = new Date(AT + 3_600_000);
 const TRADE_REQUEST = 'trade-request';
 // Worked example 09, sheet A: the media storm profile of player A, +0.83 on 7 valid cases
 // (5 historical, 2 tracked), from +0.07 to +1.59, 2 excluded, a possible increase of low
@@ -476,5 +478,58 @@ describe('the freeze of a sheet’s section', { timeout: DATABASE_TEST_TIMEOUT_M
     });
     const section = await freeze();
     expect(await sectionOf(section.id)).toStrictEqual(FROZEN);
+  });
+
+  /** Every section of the sheet, whole rows, in the order they were written. */
+  const sections = async () =>
+    db.select().from(alertSheetSections).orderBy(asc(alertSheetSections.id));
+
+  const didComplete = async (sectionId: number) =>
+    db.transaction(async (tx) =>
+      didCompleteSection(tx, {
+        sectionId,
+        eventTypeId: MEDIA_STORM,
+        playerId,
+        at: AN_HOUR_LATER,
+      }),
+    );
+
+  it('[ALE-05] [ALE-19] freezes a pending section at the instant its values enter, its addition and the other sections as they were', async () => {
+    await profiled();
+    await db
+      .insert(recalculationJobs)
+      .values({ scope: 'import', cause: 'new_cases', playerIds: [playerId] });
+    const section = await freeze();
+    const overrides = {
+      kind: 'later_event',
+      eventTypeId: TRADE_REQUEST,
+      profileState: 'pending',
+      frozenAt: null,
+    } as const;
+    const other = await insertSheetSection(db, { alertSheetId: sheetId, overrides });
+    const [added, untouched] = await sections();
+    await db.delete(recalculationJobs).where(eq(recalculationJobs.scope, 'import'));
+    await profileWith(PROFILE_A);
+    await trendA();
+    expect(await didComplete(section.id)).toBe(true);
+    expect(await sections()).toStrictEqual([
+      { ...added, profileState: 'frozen', frozenAt: AN_HOUR_LATER },
+      untouched,
+    ]);
+    expect(await snapshotsOf(section.id)).toMatchObject([PROFILE_SNAPSHOT_A, TREND_SNAPSHOT_A]);
+    expect(await snapshotsOf(other.id)).toStrictEqual([]);
+  });
+
+  it('[ALE-05] [CL-ALE-27] writes nothing and says so while the profile is still being computed', async () => {
+    await profiled();
+    await trendA();
+    await db
+      .insert(recalculationJobs)
+      .values({ scope: 'import', cause: 'new_cases', playerIds: [playerId] });
+    const section = await freeze();
+    const added = await sections();
+    expect(await didComplete(section.id)).toBe(false);
+    expect(await sections()).toStrictEqual(added);
+    expect(await snapshotsOf(section.id)).toStrictEqual([]);
   });
 });

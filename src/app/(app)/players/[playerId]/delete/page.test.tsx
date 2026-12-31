@@ -29,6 +29,7 @@ vi.mock(import('./delete-block'), () => ({
       version={7}
       counts={{ events: 2, cases: 2, requests: 2 }}
       horizon="56 days"
+      lines={[]}
     />
   ),
 }));

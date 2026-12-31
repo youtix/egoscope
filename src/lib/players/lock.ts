@@ -1,10 +1,10 @@
 // The lock of the rows of followed players, of one or of several, each taken with the
-// strength that its caller's writes need.
+// strength that its caller's writes need, and the lock of an event's row after its player's.
 import 'server-only';
 
-import { asc, eq, inArray } from 'drizzle-orm';
+import { asc, eq, inArray, is, TransactionRollbackError } from 'drizzle-orm';
 
-import { followedPlayers, isUuid } from '@/lib/db';
+import { events, followedPlayers, isUuid } from '@/lib/db';
 
 import { get } from './queries';
 
@@ -31,6 +31,10 @@ import type { Transaction } from '@/lib/db';
  *   then deadlock on their writes.
  */
 export type PlayerLockStrength = 'update' | 'no key update' | 'share';
+
+// Each round after the first needs another correction of the same event, committed between
+// two statements of the round before.
+const MAX_LOCK_ROUNDS = 3;
 
 /**
  * Locks the row of the player `playerId` with `strength` until the caller's transaction `tx`
@@ -99,4 +103,69 @@ export async function lockPlayers(
     .orderBy(asc(followedPlayers.id))
     .for(strength);
   return new Set(rows.map((row) => row.id));
+}
+
+/** The player that the event `eventId` names now, read without a lock, or null when it is gone. */
+async function playerIdOf(tx: Transaction, eventId: number): Promise<string | null> {
+  const [event] = await tx
+    .select({ playerId: events.playerId })
+    .from(events)
+    .where(eq(events.id, eventId));
+  return event?.playerId ?? null;
+}
+
+/**
+ * Locks the row of the player `playerId`, then that of the event `eventId`, and answers
+ * whether the locks stand: false when the event names another player by now, both locks then
+ * being released, so that the row of the wrong player is not held while the right one is
+ * awaited. An event deleted meanwhile leaves the player's lock in place.
+ */
+async function didLockBoth(tx: Transaction, eventId: number, playerId: string): Promise<boolean> {
+  try {
+    await tx.transaction(async (savepoint) => {
+      await lockPlayer(savepoint, playerId, 'no key update');
+      const [event] = await savepoint
+        .select({ playerId: events.playerId })
+        .from(events)
+        .where(eq(events.id, eventId))
+        .for('update');
+      if (event !== undefined && event.playerId !== playerId) {
+        // Postgres gives back the locks taken since a savepoint when it is rolled back to it.
+        savepoint.rollback();
+      }
+    });
+    return true;
+  } catch (error) {
+    // The driver signals the rollback asked above with this error, which can come from another
+    // copy of drizzle-orm, so `is` knows it by its kind.
+    if (is(error, TransactionRollbackError)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Locks the row of the player of the event `eventId` `for no key update`, then the event's
+ * own row `for update`, until the caller's transaction `tx` ends. The first lock makes the
+ * caller follow the rule of `lockPlayer`, the player's row before the event's; the second
+ * keeps the event at that player, since a correction can move a detected event to another
+ * one. When the event changed its player before its row was locked, both locks are released
+ * and taken again for the new player, `MAX_LOCK_ROUNDS` rounds at most, after which the
+ * function throws and the caller's transaction is rolled back.
+ *
+ * It answers nothing, and an event that is gone is no error: every read made before the call
+ * can be out of date, so the caller reads the event after it, and refuses one that is gone.
+ * A caller that already holds the player's row has no need of it: it locks the event alone.
+ */
+export async function lockPlayerOfEvent(tx: Transaction, eventId: number): Promise<void> {
+  for (let round = 1; round <= MAX_LOCK_ROUNDS; round += 1) {
+    const playerId = await playerIdOf(tx, eventId);
+    if (playerId === null || (await didLockBoth(tx, eventId, playerId))) {
+      return;
+    }
+  }
+  throw new Error(
+    `Event ${String(eventId)} changed its player in each of ${String(MAX_LOCK_ROUNDS)} attempts to lock it.`,
+  );
 }

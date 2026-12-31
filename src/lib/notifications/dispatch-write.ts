@@ -49,7 +49,10 @@ type Grouping = Readonly<{ digestId: number; grouped: readonly Written[] }>;
  * The tip-off of each game of `drafts`, a game whose time is to be determined counting as
  * started at 00:00 US Eastern of its day (TEL-21, CL-TEL-32).
  */
-async function tipOffsOf(tx: Transaction, drafts: readonly Draft[]) {
+export async function tipOffsOf(
+  tx: Transaction,
+  drafts: readonly Pick<Draft, 'gameId'>[],
+): Promise<ReadonlyMap<number, EpochMs>> {
   const gameIds = drafts.map(({ gameId }) => gameId).filter((gameId) => gameId !== null);
   const ids = [...new Set(gameIds)];
   if (ids.length === 0) {
