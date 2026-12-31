@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, eventTypes, sensitivityProfiles } from '@/lib/db';
 import { setUiSetting } from '@/lib/params';
@@ -494,6 +494,20 @@ describe('guideSteps', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
         href: `/players/${FIRST_PLAYER}/profiles/second-type`,
       });
     });
+  });
+
+  it('[IHM-53] ends with the two steps of Lot 2 on a Lot 2 server', async () => {
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    vi.resetModules();
+    const lot2 = await import('./first-launch-steps');
+
+    const steps = await lot2.guideSteps(await database());
+
+    expect(steps.map((step) => step.key).slice(-3)).toStrictEqual([
+      'view-profile',
+      'link-telegram',
+      'check-press-sources',
+    ]);
   });
 
   it('[IHM-53] never lets the optional installation step block another: it only leads to Help and carries no answer', async () => {

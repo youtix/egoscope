@@ -365,5 +365,17 @@ export const interfaceSentences = {
   neverUpdated: 'Never',
   refreshHome: 'Refresh Home',
 
+  // The Lot 2 parts of Home: the Telegram banners and their link (IHM-19, TEL-25, TEL-36,
+  // TEL-37), the last detection run (IHM-19) and the two steps of the guide (IHM-53)
+  bannerTelegramBroken:
+    'The Telegram link is broken: no message is sent until you link Telegram again.',
+  linkTelegramAgain: 'Link Telegram again',
+  bannerTelegramFailed: '{count} Telegram {count|message|messages} could not be sent.',
+  bannerNotificationsPaused: 'Notifications are paused: nothing is sent to Telegram.',
+  lastDetection: 'Last detection',
+  neverDetected: 'Never',
+  guideLinkTelegram: 'Link Telegram',
+  guideCheckPressSources: 'Check the press sources',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;

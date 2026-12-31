@@ -3,7 +3,12 @@ import axe from 'axe-core';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createTestDatabase, taskRuns } from '@/lib/db';
-import { DATABASE_TEST_TIMEOUT_MS, setOwnerParam } from '@/lib/testing';
+import {
+  DATABASE_TEST_TIMEOUT_MS,
+  insertCollectionRun,
+  insertDetectionRun,
+  setOwnerParam,
+} from '@/lib/testing';
 
 import { LastUpdates } from './last-updates';
 
@@ -72,6 +77,27 @@ describe('LastUpdates', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
     expect(screen.getByRole('definition')).toHaveTextContent(
       /^Source data of Tue 24 Nov 2026, 08:05$/u,
     );
+  });
+
+  it('[IHM-19] gives the last detection after the last statistics update on a Lot 2 server', async () => {
+    const run = await insertCollectionRun(db, {
+      overrides: { taskKey: 'detection', startedAt: STARTED_AT },
+    });
+    await insertDetectionRun(db, { taskRunId: run.id });
+    vi.stubEnv('EGOSCOPE_LOT', '2');
+    vi.resetModules();
+    const { LastUpdates: Lot2Updates } = await import('./last-updates');
+
+    render(await Lot2Updates());
+
+    expect(screen.getAllByRole('term').map((term) => term.textContent)).toStrictEqual([
+      'Last statistics update',
+      'Last detection',
+    ]);
+    expect(screen.getAllByRole('definition').map((fact) => fact.textContent)).toStrictEqual([
+      'Never',
+      'Tue 24 Nov 2026, 15:00',
+    ]);
   });
 
   it('[IHM-19] leaves a server without a database to the error screen', async () => {
