@@ -37,9 +37,9 @@ type Section = Readonly<{ tables: readonly string[]; text: string }>;
 type Meaning = Readonly<{ meaning: string; words: ReadonlySet<string> }>;
 
 const MODEL = path.join(import.meta.dirname, '../docs/engineering/domain-model');
-const CORE_FILES = `players event-types events-and-cases games-and-statistics
+export const CORE_FILES = `players event-types events-and-cases games-and-statistics
   backtest-and-import sensitivity-and-profiles operations sensitive-data`.split(/\s+/u);
-const LOT2_FILES = `collection detection alert-sheets tracking-and-validation
+export const LOT2_FILES = `collection detection alert-sheets tracking-and-validation
   notifications`.split(/\s+/u);
 
 const catalog = pgSchema('information_schema').table('columns', {
@@ -56,7 +56,7 @@ const CELL_BORDER = /(?<!\\)\|/u;
 const COLUMN_CELLS = 7;
 const CLASS_CELL = 5;
 const SHARED_COLUMNS = /every\s+column\s+of\s+`(\w+)`\s+from\s+`(\w+)`\s+to\s+`(\w+)`/u;
-const LOT2_CLASSES: ReadonlySet<string> = new Set(['EX', 'OW']);
+export const LOT2_CLASSES: ReadonlySet<string> = new Set(['EX', 'OW']);
 const BINARY = /^bytea(?:\[\])?$/u;
 const BINARY_CLASSES: ReadonlySet<string> = new Set(['WL', 'SE']);
 const BIRTHDAY_CLASS = 'BD';
@@ -222,7 +222,7 @@ export function parseModel({ readme, core, lot2 }: ModelTexts): DataModel {
 }
 
 /** The texts of files of the data model, one after the other. */
-const read = (names: readonly string[]): string =>
+export const read = (names: readonly string[]): string =>
   names.map((name) => readFileSync(path.join(MODEL, `${name}.md`), 'utf8')).join('\n');
 
 /** Reads the data model of the repository. */
