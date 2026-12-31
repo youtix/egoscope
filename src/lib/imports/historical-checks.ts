@@ -20,16 +20,14 @@ import {
   now,
   parseIsoDate,
   parseTimeOfDay,
-  toEpochMs,
-  toIsoDate,
   toZoned,
   userDay,
 } from '@/lib/time';
 
-import { correctionCauses, unchangedSources } from './correction-causes';
+import { correctionCauses } from './correction-causes';
+import { correctionSources, publicDateOf } from './correction-sources';
 
 import type {
-  CheckedSource,
   DateReading,
   EventCheckContext,
   EventPartChecks,
@@ -42,14 +40,7 @@ import type {
   TaxonomyType,
 } from '@/lib/ai-exchange';
 import type { Transaction } from '@/lib/db';
-import type {
-  CorrectedSource,
-  DateOrInstant,
-  EventChanges,
-  EventCorrection,
-  HistoricalEvent,
-  PublicDate,
-} from '@/lib/events';
+import type { DateOrInstant, EventChanges, EventCorrection, HistoricalEvent } from '@/lib/events';
 import type { ParamReader } from '@/lib/params';
 import type { Result } from '@/lib/result';
 import type { TypeResolution } from '@/lib/taxonomy';
@@ -71,9 +62,13 @@ export type TypedSource = Readonly<{
 }>;
 
 /**
- * A correction as the edit screen sends it, with the `row_version` it showed (CL-IHM-18):
- * each field given replaces the stored value, a field left out keeps it. `sources` lists
- * every source the event keeps: one left out is removed.
+ * A correction as a screen sends it, with the `row_version` it showed (CL-IHM-18): each
+ * field given replaces the stored value, a field left out keeps it. `sources` lists every
+ * source the event keeps: one left out is removed. `addedSource` is one source to add to
+ * those that the event keeps: to the stored ones, each left as stored, when `sources` is
+ * left out, and to the ones of `sources` otherwise. The caller never adds a link that the
+ * event already has: `events` tells the stored rows apart by their link, so an older source
+ * with the same link would take the row of the stored one, with its import and link check.
  */
 export type HistoricalCorrection = Pick<
   EventChanges,
@@ -89,6 +84,7 @@ export type HistoricalCorrection = Pick<
     expectedVersion: number;
     publicDate?: TypedDate;
     sources?: readonly TypedSource[];
+    addedSource?: TypedSource;
   }>;
 
 /**
@@ -179,6 +175,29 @@ function researchSource(
   return { url, outlet: outlet ?? undefined, title: title ?? undefined, publicationDate };
 }
 
+/** A typed source as the checks read it, its date read in its zone (CL-IMP-31). */
+function typedResearchSource(source: TypedSource, ownerZone: string): ResearchSource {
+  return researchSource(source, typedReading(source.publication, ownerZone));
+}
+
+/**
+ * The sources that the correction would leave the event, as the checks read them: the
+ * stored ones when `sources` is left out, then `addedSource`, last, so that a refusal
+ * names its position (IMP-32).
+ */
+function correctedSources(
+  event: HistoricalEvent,
+  correction: HistoricalCorrection,
+  ownerZone: string,
+): ResearchSource[] {
+  const { sources, addedSource } = correction;
+  const kept =
+    sources === undefined
+      ? event.sources.map((source) => researchSource(source, storedReading(source.publicationDate)))
+      : sources.map((source) => typedResearchSource(source, ownerZone));
+  return addedSource === undefined ? kept : [...kept, typedResearchSource(addedSource, ownerZone)];
+}
+
 /**
  * The event as the correction would leave it, as the checks read it, the stored event
  * itself for a correction that gives nothing: its context, its research confidence and
@@ -190,7 +209,7 @@ function correctedEvent(
   correction: HistoricalCorrection,
   ownerZone: string,
 ): CheckedEvent {
-  const { publicDate, sources } = correction;
+  const { publicDate } = correction;
   const description = (correction.description ?? event.description).trim();
   return {
     eventType: correction.eventTypeId ?? event.eventTypeId,
@@ -199,14 +218,7 @@ function correctedEvent(
         ? storedReading(event.referenceDate)
         : typedReading(publicDate, ownerZone),
     description: description === '' ? undefined : description,
-    sources:
-      sources === undefined
-        ? event.sources.map((source) =>
-            researchSource(source, storedReading(source.publicationDate)),
-          )
-        : sources.map((source) =>
-            researchSource(source, typedReading(source.publication, ownerZone)),
-          ),
+    sources: correctedSources(event, correction, ownerZone),
     context: { injuryReturn: undefined, gameStakes: undefined, detail: undefined },
     researchConfidence: undefined,
     unverifiedNote: undefined,
@@ -283,65 +295,6 @@ async function partChecks(
   return checkEventParts(event, 1, { ...rest, taxonomy, requestedTypes });
 }
 
-/** A date that the checks accepted, as `events` stores it (CL-IMP-09). */
-function publicDateOf(date: ExchangeDate): PublicDate {
-  const on = toIsoDate(date.on);
-  return date.kind === 'date'
-    ? { on, at: null }
-    : { on, at: toEpochMs(date.at), offsetMinutes: date.offsetMinutes };
-}
-
-/** A source that the checks kept, with its cleaned link (CL-IMP-14, CL-IMP-25). */
-function correctedSource(source: CheckedSource): CorrectedSource {
-  const { url, cleanedUrl, outlet, title } = source;
-  const publication = publicDateOf(source.publicationDate);
-  return { url, cleanedUrl, outlet: outlet ?? null, title: title ?? null, publication };
-}
-
-/** A source that the correction leaves as it is, as stored (CL-IMP-25). */
-function storedSource(source: HistoricalEvent['sources'][number]): CorrectedSource {
-  const { url, cleanedUrl, outlet, title, publicationDate } = source;
-  return { url, cleanedUrl, outlet, title, publication: publicationDate };
-}
-
-/** -1, 0 or 1 as the first value comes before, with or after the second. */
-function compare(left: number | string, right: number | string): number {
-  return Number(left > right) - Number(left < right);
-}
-
-/**
- * Sources from the oldest, as an import keeps them (CL-IMP-16): by calendar date, then,
- * on one date, a source with a time before one without, and sources with a time by their
- * instants; the sort keeps full ties in their order.
- */
-function byAge(left: CorrectedSource, right: CorrectedSource): number {
-  const byDate = compare(left.publication.on, right.publication.on);
-  return byDate === 0
-    ? compare(left.publication.at ?? Infinity, right.publication.at ?? Infinity)
-    : byDate;
-}
-
-/**
- * Every source of a correction that passes, oldest first (CL-IMP-16): one that the
- * correction leaves as it is, as stored, even when a check drops it now, since that drop
- * is the stored event's; an added or changed one as the checks keep it, with its cleaned
- * link (CL-IMP-14, CL-IMP-25).
- */
-function correctionSources(
-  event: HistoricalEvent,
-  corrected: ResearchEvent,
-  after: EventPartChecks,
-): readonly CorrectedSource[] {
-  const listed = unchangedSources(event.sources, corrected).flatMap((match, index) =>
-    match === undefined
-      ? after.keptSources
-          .filter(({ position }) => position === index + 1)
-          .map((kept) => correctedSource(kept))
-      : [storedSource(match.source)],
-  );
-  return listed.toSorted(byAge);
-}
-
 /** Whether a text given is the stored one once trimmed, none and an empty text alike (CL-IMP-26). */
 function isSameText(given: string | null, stored: string | null): boolean {
   return (given?.trim() ?? '') === (stored ?? '');
@@ -376,15 +329,17 @@ function passingCorrection(
   correction: HistoricalCorrection,
   checked: Readonly<{ corrected: ResearchEvent; after: EventPartChecks }>,
 ): EventCorrection {
-  const { publicDate, sources, eventTypeId, description, unverifiedNote, ...plain } = correction;
+  const { publicDate, sources, addedSource, eventTypeId, description, unverifiedNote, ...plain } =
+    correction;
   const { corrected, after } = checked;
   const typed = publicDate === undefined ? undefined : corrected.publicDate;
+  const hasSources = sources !== undefined || addedSource !== undefined;
   return {
     ...plain,
     ...(eventTypeId !== undefined && eventTypeId !== event.eventTypeId && { eventTypeId }),
     ...changedTexts(event, { description, unverifiedNote }),
     ...(typed?.ok === true && { publicDate: publicDateOf(typed.date) }),
-    ...(sources !== undefined && { sources: correctionSources(event, corrected, after) }),
+    ...(hasSources && { sources: correctionSources(event, corrected, after) }),
   };
 }
 

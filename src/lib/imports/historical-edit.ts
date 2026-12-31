@@ -45,6 +45,7 @@ const CALENDAR_FIXED = [
   ['publicDate', 'reference_date'],
   ['description', 'description'],
   ['sources', 'sources'],
+  ['addedSource', 'sources'],
   ['researchConfidence', 'research_confidence'],
   ['unverifiedNote', 'unverified_note'],
 ] as const satisfies readonly (readonly [keyof HistoricalCorrection, CorrectedField])[];
