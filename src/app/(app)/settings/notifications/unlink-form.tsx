@@ -22,7 +22,8 @@ export type UnlinkFormProps = Readonly<{
  * "Unlink" of the Telegram link, after a confirmation that says what follows (TEL-30,
  * CL-TEL-20), unavailable offline with its reason (IHM-58). The form stays where it is when
  * there is nothing left to unlink, so that it can tell the outcome of the unlinking, which the
- * refresh that removes the button would otherwise take away.
+ * refresh that removes the button would otherwise take away. A refusal shows only while the
+ * button is there to try again.
  */
 export function UnlinkForm({ action, isOffered }: UnlinkFormProps): ReactNode {
   const [state, dispatch] = useActionState(action, UNLINK_IDLE);
@@ -30,7 +31,7 @@ export function UnlinkForm({ action, isOffered }: UnlinkFormProps): ReactNode {
   return (
     <Form
       action={dispatch}
-      message={state.message}
+      message={isOffered ? state.message : undefined}
       errorSummaryTitle={sentence('interface.telegramNotUnlinked')}
     >
       <Notice tone="success" message={isOffered ? undefined : state.notice} />

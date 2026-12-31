@@ -109,6 +109,21 @@ describe('UnlinkForm', () => {
     await expectAccessible();
   });
 
+  it('[TEL-30] drops the refusal once nothing is left to unlink, no button left to try again', async () => {
+    const user = userEvent.setup();
+    const action = vi.fn<Action>().mockResolvedValue({ message: NOT_DONE });
+    const view = render(<UnlinkForm action={action} isOffered />);
+    const dialog = await openConfirmation(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Unlink Telegram' }));
+    expect(await screen.findByRole('heading', { name: 'Telegram was not unlinked' })).toBeVisible();
+
+    view.rerender(<UnlinkForm action={action} isOffered={false} />);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(NOT_DONE)).not.toBeInTheDocument();
+    await expectAccessible();
+  });
+
   it('[IHM-58] disables "Unlink" offline and says why', async () => {
     setOnline(false);
     render(<UnlinkForm action={vi.fn<Action>()} isOffered />);
