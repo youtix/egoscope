@@ -27,6 +27,7 @@ vi.mock(import('./withdraw-block'), () => ({
       heldCase={null}
       importDraftOf={null}
       horizon={{ length: '56 days', end: 'Fri 15 Jan 2027' }}
+      lines={[]}
     />
   ),
 }));

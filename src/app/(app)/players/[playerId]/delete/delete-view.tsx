@@ -13,7 +13,7 @@ import {
 } from 'react';
 
 import { useOnlineStatus } from '@/lib/offline';
-import { TelegramOutcome } from '@/lib/screen-parts';
+import { erasedItems, sentMessageCount, TelegramOutcome } from '@/lib/screen-parts';
 import {
   Card,
   ChangedElsewhereNotice,
@@ -28,6 +28,7 @@ import { formatCount, label, sentence } from '@/lib/wording';
 
 import type { PlayerDeletionState } from './schema';
 import type { PlayerStatus } from '@/lib/players';
+import type { PreviewLine } from '@/lib/withdrawal';
 import type { Route } from 'next';
 import type { ReactNode } from 'react';
 
@@ -165,13 +166,19 @@ export type PlayerDeletionProps = Readonly<{
   counts: Readonly<{ events: number; cases: number; requests: number }>;
   /** The longest time a backup keeps the data, written: "56 days". */
   horizon: string;
+  /** What each Lot 2 area reaches, none while Lot 2 is not active (CL-DSN-23). */
+  lines: readonly PreviewLine[];
 }>;
 
-/** What disappears with the player: their name, and how many events, cases and requests (JOU-24). */
+/**
+ * What disappears with the player: their name, how many events, cases and requests (JOU-24),
+ * then, in Lot 2, the alert sheets and the articles that the deletion reaches.
+ */
 function WhatDisappears({
   name,
   counts,
-}: Readonly<Pick<PlayerDeletionProps, 'name' | 'counts'>>): ReactNode {
+  lines,
+}: Readonly<Pick<PlayerDeletionProps, 'name' | 'counts' | 'lines'>>): ReactNode {
   return (
     <DefinitionList
       items={[
@@ -191,6 +198,7 @@ function WhatDisappears({
           key: 'backtestRequest',
           details: sentence('sensitiveData.deletionRequests', { k: formatCount(counts.requests) }),
         },
+        ...erasedItems(lines),
       ]}
     />
   );
@@ -256,16 +264,27 @@ function Confirmation({ version }: Readonly<{ version: number }>): ReactNode {
  * confirmation (JOU-24, CL-JOU-06): what a deletion is, what disappears, and the limits of the
  * deletion. Renders only inside a `DeleteView`.
  */
-export function PlayerDeletion({ name, version, counts, horizon }: PlayerDeletionProps): ReactNode {
+export function PlayerDeletion({
+  name,
+  version,
+  counts,
+  horizon,
+  lines,
+}: PlayerDeletionProps): ReactNode {
+  const messageCount = sentMessageCount(lines);
   return (
     <>
       <p>{sentence('sensitiveData.deletionExplained')}</p>
       <Card title={sentence('sensitiveData.whatDisappears')}>
-        <WhatDisappears name={name} counts={counts} />
+        <WhatDisappears name={name} counts={counts} lines={lines} />
       </Card>
       <Card title={sentence('sensitiveData.deletionLimits')}>
         <ul className="flex list-disc flex-col gap-2 pl-5">
-          {/* --- Slot: the messages already sent (Lot 2), which SX-withdrawal-lot2-limits adds --- */}
+          {messageCount > 0 && (
+            <li>
+              {sentence('sensitiveData.deletionLimitMessages', { n: formatCount(messageCount) })}
+            </li>
+          )}
           <li>{sentence('sensitiveData.deletionLimitBackups', { horizon })}</li>
           <li>{sentence('sensitiveData.deletionLimitExports')}</li>
           <li>{sentence('sensitiveData.deletionLimitFinal')}</li>

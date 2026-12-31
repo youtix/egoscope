@@ -6,11 +6,13 @@ import { createTestDatabase } from '@/lib/db';
 import { get, reactivate, withdraw } from '@/lib/players';
 import { applySeed, DATABASE_TEST_TIMEOUT_MS } from '@/lib/testing';
 import { fixedClock, installFakeClock, toEpochMs } from '@/lib/time';
+import { previewPlayerDeletion } from '@/lib/withdrawal';
 
 import { DeleteBlock } from './delete-block';
 import { DeleteView } from './delete-view';
 
 import type { Database, getDb } from '@/lib/db';
+import type * as Withdrawal from '@/lib/withdrawal';
 
 // The database that `getDb()` gives the block, each test serving one of its own, and the
 // server's log.
@@ -24,6 +26,11 @@ vi.mock(import('@/lib/db'), async (importOriginal) => ({
   getDb: harness.getDb,
 }));
 vi.mock(import('@/lib/log'), () => ({ logger: harness.logger }));
+// The real preview, to whose answer one test adds the lines of Lot 2.
+vi.mock(import('@/lib/withdrawal'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, previewPlayerDeletion: vi.fn(original.previewPlayerDeletion) };
+});
 
 const NOT_FOUND = 'NEXT_HTTP_ERROR_FALLBACK;404';
 const AT = toEpochMs(Date.UTC(2026, 10, 26, 9));
@@ -88,6 +95,40 @@ describe('DeleteBlock', { timeout: DATABASE_TEST_TIMEOUT_MS }, () => {
       'The deletion cannot be undone. The count of withdrawn events, which names nobody, grows by the number of his events.',
     ]);
     expect(screen.getByRole('button', { name: 'Delete player data' })).toBeEnabled();
+  });
+
+  it('[JOU-24] [DSN-27] [DSN-28] shows the lines that the preview gives', async () => {
+    const { db, playerId } = await pausedPlayer();
+    await changeStatus(db, playerId, withdraw);
+    const original = await vi.importActual<typeof Withdrawal>('@/lib/withdrawal');
+    vi.mocked(previewPlayerDeletion).mockImplementationOnce(async (database, id) => {
+      const preview = await original.previewPlayerDeletion(database, id);
+      if (!preview.ok) {
+        return preview;
+      }
+      return {
+        ok: true,
+        value: {
+          ...preview.value,
+          lines: [
+            ...preview.value.lines,
+            { kind: 'messages', sentCount: 2 },
+            { kind: 'alertSheets', erasedCount: 1, keptCount: 0 },
+            { kind: 'articles', erasedCount: 0, keptCount: 5 },
+          ],
+        },
+      };
+    });
+
+    await show(playerId);
+
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent(
+      '2 messages already sent mention this player.',
+    );
+    expect(
+      screen.getByText('1 sheet erased whole, with its entry in the alert history.'),
+    ).toBeVisible();
+    expect(screen.getByText('5 articles kept for another event.')).toBeVisible();
   });
 
   it.each([

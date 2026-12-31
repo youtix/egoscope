@@ -44,7 +44,7 @@ export async function WithdrawBlock({
   if (preview === null) {
     notFound();
   }
-  const { description, origin, heldCase, importDraftOf, horizonDays } = preview;
+  const { description, origin, heldCase, importDraftOf, horizonDays, lines } = preview;
   const today = userDay(now(), zone);
   return (
     <EventWithdrawal
@@ -57,6 +57,7 @@ export async function WithdrawBlock({
         length: formatDuration(horizonDays * DAY_MS),
         end: formatDate(addDays(today, horizonDays)),
       }}
+      lines={lines}
     />
   );
 }
