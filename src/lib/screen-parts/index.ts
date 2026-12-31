@@ -25,6 +25,33 @@ export type {
   SupplementProposalsProps,
 } from './backtests/supplement-proposals';
 
+// --- detection: the fields of an owner's classification of an article (DET-28, DET-58) ---
+export {
+  ClassificationProposalFields,
+  ClassificationTypeField,
+} from './detection/classification-fields';
+export type {
+  AttachableEvent,
+  ClassificationDefaults,
+  ClassificationProposal,
+  ClassificationProposalFieldsProps,
+  ClassificationTypeFieldProps,
+  SameFact,
+} from './detection/classification-fields';
+export {
+  classificationChoiceOf,
+  classificationField,
+  classificationProposalOf,
+} from './detection/classification-form-data';
+export type {
+  ClassificationAnswer,
+  ClassificationChoice,
+  ClassificationOffer,
+  ClassificationPart,
+  ClassificationQuestions,
+  HistoricalAnswer,
+} from './detection/classification-form-data';
+
 // --- games: the line of a mapping candidate (JOU-10, IHM-66) ---
 export { candidateLine } from './games/candidate-line';
 

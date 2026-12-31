@@ -5,6 +5,38 @@
 export const detectionSentences = {
   // The classification queue and its incident (DET-11, CL-DET-05).
   noKnownNextGame: 'No player of the waiting articles has a known next game.',
+  // The classification of one article for one player by hand, in the queue and in the rescue
+  // (DET-13, DET-49, DET-28, DET-58, CL-DET-10): the type field and its choice of no event,
+  // then the events of that type that the article could join or a new one, the historical
+  // event that reports the same fact, the mark of a possible duplicate, and the errors of the
+  // fields, which name the player when a form asks several
+  classifyType: 'Type of event that the article reports',
+  classifyTypeFor: 'Type of event for {player}',
+  classifyNoEvent: 'No event',
+  classifyTypeMissing: 'Choose what the article reports from the list.',
+  classifyTypeMissingFor: 'Choose what the article reports about {player} from the list.',
+  classifyAttachment:
+    'Attach the article to an event of the type {type} for {player}, or create a new one',
+  classifyJoin: '{description} (dated {reference}, {status})',
+  classifyJoinAttached:
+    '{description} (dated {reference}, {status}, already attached to this article)',
+  classifyNewEvent: 'Create a new event',
+  classifyNoneToJoin:
+    'No detected event of the type {type} for {player} can be joined: a new event is created.',
+  classifyNoneToJoinIfDistinct:
+    'No detected event of the type {type} for {player} can be joined: a new event is created only if you state that the fact is distinct.',
+  classifyAttachmentMissing: 'Choose the event that the article joins, or a new event.',
+  classifyAttachmentMissingFor:
+    'Choose the event of {player} that the article joins, or a new event.',
+  classifyHistorical: 'A distinct fact for {player}, or give it up',
+  classifyOnlyForNewEvent: 'Answer only if you create a new event.',
+  classifySameFact:
+    'A historical event already reports this fact, dated {reference}: {description}',
+  classifyDistinct: 'The fact is distinct',
+  classifyGiveUp: 'Give up this fact',
+  classifyHistoricalMissing: 'State that the fact is distinct, or give it up.',
+  classifyHistoricalMissingFor: 'State that the fact about {player} is distinct, or give it up.',
+  classifyPossibleDuplicate: 'If a new event is created, it carries the mark: {mark}.',
   // The detection journal (DET-55, DET-56, DET-25, CA-DET-33, CL-DET-07, CL-DET-15,
   // CL-DET-24, CL-DET-25, A-8): the list of the runs, its filter and its pages, and its empty
   // states (IHM-18, IHM-56); the start of a run; the

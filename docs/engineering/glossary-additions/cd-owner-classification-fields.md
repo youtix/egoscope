@@ -1,0 +1,23 @@
+# Fields of an owner's classification
+
+## 7.6 Required content without a fixed French wording
+
+| Requirement                                                                      | English                                                                                                                              | IDs               |
+| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| — (DET-13, DET-49 : champ du type d’un classement à la main)                     | Type of event that the article reports / Type of event for {player}                                                                  | DET-13, DET-49    |
+| — (DET-13 : choix « aucun événement »)                                           | No event                                                                                                                             | DET-13            |
+| — (DET-13, DET-49 : erreur d’un type non choisi ou non proposé)                  | Choose what the article reports from the list. / Choose what the article reports about {player} from the list.                       | DET-13, DET-49    |
+| — (DET-28 : question du rattachement)                                            | Attach the article to an event of the type {type} for {player}, or create a new one                                                  | DET-28            |
+| — (DET-28 : événement proposé au rattachement)                                   | {description} (dated {reference}, {status})                                                                                          | DET-28            |
+| — (DET-28 : événement proposé auquel l’article est déjà rattaché)                | {description} (dated {reference}, {status}, already attached to this article)                                                        | DET-28            |
+| — (DET-28 : choix d’un nouvel événement)                                         | Create a new event                                                                                                                   | DET-28            |
+| — (DET-28 : aucun événement à rattacher)                                         | No detected event of the type {type} for {player} can be joined: a new event is created.                                             | DET-28            |
+| — (DET-28, DET-58 : aucun événement à rattacher et un fait historique semblable) | No detected event of the type {type} for {player} can be joined: a new event is created only if you state that the fact is distinct. | DET-28, DET-58    |
+| — (DET-28 : erreur d’un rattachement non choisi)                                 | Choose the event that the article joins, or a new event. / Choose the event of {player} that the article joins, or a new event.      | DET-28            |
+| — (DET-58 : question d’un fait déjà rapporté par un backtest)                    | A distinct fact for {player}, or give it up                                                                                          | DET-58            |
+| — (DET-58 : question qui ne se pose que pour un nouvel événement)                | Answer only if you create a new event.                                                                                               | DET-28, DET-58    |
+| — (DET-58 : événement historique qui rapporte le même fait)                      | A historical event already reports this fact, dated {reference}: {description}                                                       | DET-58            |
+| — (DET-58 : le fait est distinct)                                                | The fact is distinct                                                                                                                 | DET-58            |
+| — (DET-58 : le fait est abandonné)                                               | Give up this fact                                                                                                                    | DET-58            |
+| — (DET-58 : erreur d’une réponse non choisie)                                    | State that the fact is distinct, or give it up. / State that the fact about {player} is distinct, or give it up.                     | DET-58            |
+| — (DET-58, CL-DET-10 : doublon possible d’un événement historique)               | If a new event is created, it carries the mark: {mark}.                                                                              | DET-58, CL-DET-10 |
