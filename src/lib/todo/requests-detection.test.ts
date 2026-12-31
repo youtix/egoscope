@@ -11,6 +11,7 @@ import {
 } from '@/lib/db';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
   insertDetectedEvent,
   insertEventType,
   insertLeagueSeason,
@@ -97,6 +98,8 @@ describe('the attached events of the requests to do', { timeout: DATABASE_TEST_T
       source,
       overrides: { currentTeamId: await teamOf(team) },
     });
+    // His lines of the season tell the team that he plays for.
+    await insertBoxScores(db, { playerId: player.id, source, season: '2026-27' });
     return insertRequest(db, {
       playerId: player.id,
       overrides: { trigger, createdAt: new Date(NOW - age) },

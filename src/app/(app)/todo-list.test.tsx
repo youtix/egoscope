@@ -21,6 +21,7 @@ import { refreshPendingCandidates, storeDirectory } from '@/lib/games';
 import { createFakeStatsSource } from '@/lib/stats-source';
 import {
   DATABASE_TEST_TIMEOUT_MS,
+  insertBoxScores,
   insertDetectedEvent,
   insertEventType,
   insertHistoricalEvent,
@@ -212,6 +213,7 @@ async function detectionRequest(
     .set({ scheduledStartAt: new Date(startAt), gameDayOn: gameDay(startAt) })
     .where(and(eq(games.gameDayOn, '2026-11-10'), ofTeam));
   const player = await insertPlayer(db, { source, overrides: { currentTeamId: teamId } });
+  await insertBoxScores(db, { playerId: player.id, source, season: '2026-27' });
   const request = await insertRequest(db, {
     playerId: player.id,
     overrides: { trigger: 'detection', createdAt: new Date(AT - hours * HOUR) },
