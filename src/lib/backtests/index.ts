@@ -87,6 +87,8 @@ export type {
   AttachedGame,
   RankedTodoRequest,
 } from './detection-reads';
+// detection-detach.ts: detachFromRequests, an event leaving its former player's requests
+export { detachFromRequests } from './detection-detach';
 
 // queries.ts, with request-detail.ts, sheet-versions.ts and request-reads.ts beside it for the
 // size limits: list, get, requestsToDo, requestsOfPlayer, inProgress, outdatedPrompts
