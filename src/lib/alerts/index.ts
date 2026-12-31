@@ -22,7 +22,12 @@ export type {
   NewAlertSheetUpdateRow,
 } from './types';
 
-// produce.ts: produceForPass, produceAfterImport, completeProfileValues, addEvent
+// produce.ts: addEvent, with the joining of produce-sheet.ts and the snapshot detail of snapshot-detail.ts
+export { addEvent } from './produce';
+export type { SheetJoining } from './produce-sheet';
+export type { SnapshotDetail } from './snapshot-detail';
+// produce-pass.ts, produce-import.ts: produceForPass, produceAfterImport
+// complete-values.ts: completeProfileValues
 // update.ts: addSource, onEventDismissed, onEventReinstated, onExpectedGameChanged, refreshExpectedGames, onContextCorrected, recordProfileChanges
 // membership.ts: onAttachmentCorrected, onCalendarEventDropped
 // close.ts: recordOutcomeChange, close
