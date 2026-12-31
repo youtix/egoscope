@@ -62,6 +62,38 @@ const SAVED: SavedEvent = {
   ],
 };
 
+// A detected event, with an article then a source that the owner added.
+const DETECTED: SavedEvent = {
+  playerEventId: 42,
+  eventTypeId: 'media-storm',
+  detectedStatus: 'detected',
+  referenceDate: { at: toEpochMs(LATE_EVENING), precision: 'exact' },
+  description: 'Several outlets question the role of the player.',
+  sources: [
+    {
+      position: 1,
+      url: 'https://wire.example/role',
+      cleanedUrl: 'https://wire.example/role',
+      outlet: 'Hoops Wire',
+      title: 'What role now?',
+      publishedAt: toEpochMs(LATE_EVENING),
+    },
+    {
+      position: 2,
+      url: 'https://daily.example/practice',
+      cleanedUrl: 'https://daily.example/practice',
+      outlet: null,
+      title: null,
+      publishedAt: toEpochMs(LATE_EVENING),
+    },
+  ],
+};
+const DISMISSED: SavedEvent = {
+  ...DETECTED,
+  detectedStatus: 'dismissed',
+  referenceDate: { at: toEpochMs(LATE_EVENING), precision: 'approximate' },
+};
+
 /** The event of the result at position 4 beside `other`, rendered in New York's zone. */
 function shown(other: Parameters<typeof EventPair>[0]['other']) {
   return render(
@@ -123,7 +155,34 @@ describe('EventPair', () => {
       ['Link', 'https://sports.example/feud'],
     ]);
     expect(screen.getByText('The answer')).toBeVisible();
+    // A historical event has no state.
+    expect(screen.queryByText(/^(?:Detected|Dismissed)$/u)).not.toBeInTheDocument();
   });
+
+  it.each([
+    { other: DETECTED, state: 'Detected', precision: 'Exact' },
+    { other: DISMISSED, state: 'Dismissed', precision: 'Approximate' },
+  ])(
+    '[IMP-27] [IMP-25] shows a saved event as $state, with the time and the precision of its date, its article and the source of the owner',
+    ({ other, state, precision }) => {
+      shown(other);
+
+      const saved = within(side('Already saved'));
+      expect(saved.getAllByText(/^(?:Detected|Dismissed)$/u)).toHaveLength(1);
+      expect(saved.getByText(state)).toBeVisible();
+      expect(facts('Already saved').slice(0, 5)).toStrictEqual([
+        ['Public date', 'Friday 15 January 2021, 21:30 New York time'],
+        ['Precision', precision],
+        ['Type', 'Media storm'],
+        ['Description', 'Several outlets question the role of the player.'],
+        [
+          'Sources',
+          'Source 1OutletHoops WireTitleWhat role now?PublishedFri 15 Jan 2021, 21:30Linkhttps://wire.example/role' +
+            'Source 2PublishedFri 15 Jan 2021, 21:30Linkhttps://daily.example/practice',
+        ],
+      ]);
+    },
+  );
 
   it('[IMP-25] shows an event beside an earlier one of the same result, each headed by its position', () => {
     shown({ position: 2, event: { ...EVENT, description: 'The first report of the fact.' } });
@@ -148,8 +207,12 @@ describe('EventPair', () => {
     );
   });
 
-  it('[IHM-61] passes the WCAG 2.2 AA rules', async () => {
-    const { container } = shown(SAVED);
+  it.each([
+    { what: 'a historical event', other: SAVED },
+    { what: 'a detected event', other: DETECTED },
+    { what: 'a dismissed event', other: DISMISSED },
+  ])('[IHM-61] passes the WCAG 2.2 AA rules beside $what', async ({ other }) => {
+    const { container } = shown(other);
 
     await expect(axe.run(container, WCAG_22_AA)).resolves.toHaveProperty('violations', []);
   });
