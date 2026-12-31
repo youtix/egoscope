@@ -1,6 +1,7 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
+import { purgeExpired } from '@/lib/collection';
 import {
   articleAttachments,
   articleParts,
@@ -36,6 +37,7 @@ import type { EpochMs } from '@/lib/time';
 
 const NOW = toEpochMs(Date.UTC(2026, 10, 8, 17, 0));
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const P01 = leaguePlayerId('p01');
 const P02 = leaguePlayerId('p02');
 const MODEL = 'workersAi/@cf/zai-org/glm-4.7-flash';
@@ -301,6 +303,11 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
     const older = await article(4, ['no_followed_player']);
     const newer = await article(2, ['below_threshold']);
     const tied = await article(4, ['no_fact']);
+    // The newest collected is the earliest published.
+    await db
+      .update(articles)
+      .set({ retainedPublishedAt: at(hoursAgo(10)) })
+      .where(eq(articles.id, newer));
     // Written again, the later article of the same instant is stored last.
     await db.update(articles).set({ title: 'Rewritten' }).where(eq(articles.id, tied));
 
@@ -355,6 +362,7 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
         retainedPublishedAt: hoursAgo(2),
         processingStatus: 'not_relevant',
         reasons: ['below_threshold'],
+        deletionDueAt: hoursAgo(2) + 30 * DAY,
         answers: [
           {
             playerId: P01,
@@ -363,6 +371,7 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
             eventTypeId: MEDIA_STORM,
             detectionConfidence: 40,
             justification: BELOW,
+            reportedEvent: null,
           },
           {
             playerId: P02,
@@ -371,11 +380,57 @@ describe('the fate of the articles', { timeout: DATABASE_TEST_TIMEOUT_MS }, () =
             eventTypeId: MEDIA_STORM,
             detectionConfidence: 30,
             justification: 'The coverage stayed local.',
+            reportedEvent: null,
           },
         ],
       },
       expect.objectContaining({ articleId: silent, answers: [] }),
     ]);
+  });
+
+  it('[COL-36] [CL-COL-08] gives the start of the clock plus the retention in force as the deletion instant', async () => {
+    const articleId = await article(100, ['below_threshold']);
+    await db
+      .update(articles)
+      .set({ retentionClockStartedAt: at(hoursAgo(7)) })
+      .where(eq(articles.id, articleId));
+    const byDefault = await notRelevant(db);
+
+    await db.transaction(async (tx) =>
+      setParam(tx, { key: 'collection.notRelevantRetentionDays', value: 10, expectedVersion: 0 }),
+    );
+    const shortened = await notRelevant(db);
+
+    expect(byDefault.items[0]?.deletionDueAt).toBe(hoursAgo(7) + 30 * DAY);
+    expect(shortened.items[0]?.deletionDueAt).toBe(hoursAgo(7) + 10 * DAY);
+  });
+
+  it('[COL-36] gives the instant from which the purge deletes the article, not a millisecond sooner', async () => {
+    const articleId = await article(100, ['below_threshold']);
+    const page = await notRelevant(db);
+    const due = page.items[0]?.deletionDueAt ?? NOW;
+    const purgedAt = async (now: number) => {
+      const { articleCount } = await db.transaction(async (tx) =>
+        purgeExpired(tx, { now: toEpochMs(now) }),
+      );
+      return articleCount;
+    };
+
+    await expect(purgedAt(due - 1)).resolves.toBe(0);
+    await expect(purgedAt(due)).resolves.toBe(1);
+    await expect(articleFate(db, articleId)).resolves.toBeNull();
+  });
+
+  it('[COL-36] [CL-COL-08] gives no deletion instant to an attached article that holds a not-relevant reason', async () => {
+    const articleId = await article(5, ['below_threshold']);
+    await db
+      .update(articles)
+      .set({ processingStatus: 'attached', retentionClockStartedAt: null })
+      .where(eq(articles.id, articleId));
+
+    const page = await notRelevant(db);
+
+    expect(page.items).toStrictEqual([expect.objectContaining({ articleId, deletionDueAt: null })]);
   });
 
   it('[CL-DET-01] filters by a reason, any of an article reasons matching it', async () => {

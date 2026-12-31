@@ -15,14 +15,19 @@ import {
   classificationResults,
   followedPlayers,
 } from '@/lib/db';
+import { getParam } from '@/lib/params';
 import { toEpochMs } from '@/lib/time';
 
 import { pageOf, pageWindow } from './queries';
+import { reportedEvents } from './reported-events';
 
 import type { DetectionListPage, Reader } from './queries';
+import type { ReportedEvent } from './reported-events';
 import type { ArticlePartRow, ClassificationFactRow, ClassificationResultRow } from './types';
 import type { ArticleRow, NotRelevantReason } from '@/lib/collection';
 import type { EpochMs } from '@/lib/time';
+
+const MS_PER_DAY = 86_400_000;
 
 const instant = (date: Date): EpochMs => toEpochMs(date.getTime());
 const instantOrNull = (date: Date | null): EpochMs | null => (date === null ? null : instant(date));
@@ -91,6 +96,8 @@ export type NotRelevantAnswer = Readonly<{
   eventTypeId: string | null;
   detectionConfidence: number | null;
   justification: string | null;
+  /** The historical event matched, for a fact already reported by a backtest (DET-58). */
+  reportedEvent: ReportedEvent | null;
 }>;
 
 /** A kept article holding a not-relevant outcome, with every reason and the model's answers. */
@@ -102,6 +109,13 @@ export type NotRelevantArticle = Readonly<{
   retainedPublishedAt: EpochMs;
   processingStatus: ArticleRow['processingStatus'];
   reasons: readonly NotRelevantReason[];
+  /**
+   * The instant from which the next purge deletes the article: the start of its retention
+   * clock plus `collection.notRelevantRetentionDays` days of 24 hours, by the value in force
+   * at the read; null for an article without a clock, which its age never deletes (COL-36,
+   * CL-COL-08).
+   */
+  deletionDueAt: EpochMs | null;
   answers: readonly NotRelevantAnswer[];
 }>;
 
@@ -251,6 +265,7 @@ async function answersOf(db: Reader, articleIds: readonly number[]) {
   return db
     .select({
       articleId: articleParts.articleId,
+      matchedEventId: classificationFacts.matchedHistoricalEventId,
       answer: {
         playerId: articleParts.playerId,
         displayName: followedPlayers.displayName,
@@ -276,11 +291,17 @@ async function answersOf(db: Reader, articleIds: readonly number[]) {
     .orderBy(asc(classificationFacts.id));
 }
 
+/** The instant from which the purge deletes an article whose clock started at `start` (COL-36). */
+const deletionDueAt = (start: Date | null, days: number): EpochMs | null =>
+  start === null ? null : toEpochMs(start.getTime() + days * MS_PER_DAY);
+
 /**
  * The kept articles that hold a not-relevant outcome, newest collected first, a page of
  * `display.listPageSize` (DET-24, DET-49, IHM-18, IHM-71, CL-DET-01): each with every
  * distinct reason of its parts and facts, filtered by a reason that any of them matches,
- * and the model's answers with its type, confidence and justification. Three statements.
+ * and the model's answers with its type, confidence and justification. Each article gives the
+ * instant from which the purge deletes it (COL-36, CL-COL-08), and each answer already
+ * reported by a backtest the historical event it matched (DET-58). Five statements at most.
  */
 export async function notRelevant(
   db: Reader,
@@ -288,7 +309,7 @@ export async function notRelevant(
 ): Promise<DetectionListPage<NotRelevantArticle>> {
   const window = await pageWindow(db, filter.page);
   const rows = await db
-    .select(articleColumns)
+    .select({ ...articleColumns, retentionClockStartedAt: articles.retentionClockStartedAt })
     .from(articles)
     .where(
       and(
@@ -302,19 +323,26 @@ export async function notRelevant(
     .limit(window.limit)
     .offset(window.offset);
   const page = pageOf(rows, window);
-  const answers = Map.groupBy(
-    await answersOf(
-      db,
-      page.items.map(({ articleId }) => articleId),
-    ),
-    (row) => row.articleId,
+  const answerRows = await answersOf(
+    db,
+    page.items.map(({ articleId }) => articleId),
   );
+  const reportedOf = await reportedEvents(
+    db,
+    answerRows.map(({ matchedEventId }) => matchedEventId),
+  );
+  const answers = Map.groupBy(answerRows, (row) => row.articleId);
+  const retentionDays = await getParam(db, 'collection.notRelevantRetentionDays');
   return {
     ...page,
-    items: page.items.map((row) => ({
+    items: page.items.map(({ retentionClockStartedAt, ...row }) => ({
       ...row,
       retainedPublishedAt: instant(row.retainedPublishedAt),
-      answers: (answers.get(row.articleId) ?? []).map(({ answer }) => answer),
+      deletionDueAt: deletionDueAt(retentionClockStartedAt, retentionDays),
+      answers: (answers.get(row.articleId) ?? []).map(({ answer, matchedEventId }) => ({
+        ...answer,
+        reportedEvent: reportedOf(matchedEventId, row.link),
+      })),
     })),
   };
 }
