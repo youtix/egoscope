@@ -50,7 +50,8 @@ export const LOT2_MESSAGES = [
     subject: 'notificationMessage',
     params: { category: 'notificationCategory' },
     happened: 'A Telegram message about {category} could not be sent.',
-    consequence: 'It is tried again later; what it announces stays in the app.',
+    consequence:
+      'What it announces stays in the app; if it still holds, a later message announces it once Telegram delivers again.',
     whatToDo: 'nothing; if the link is broken, link Telegram again in the notification settings.',
   },
   // A message of a kind without a category is named by its kind (TEL-16, TEL-34). A failed

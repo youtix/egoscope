@@ -108,5 +108,14 @@ export const collectionSentences = {
   runNoArticleReason:
     'This run recorded no new article, so there is none to open. The next collection run records the new articles of its sources.',
 
+  // The labels of a press source, read by the list of the sources and by their two forms, and
+  // the answer to a change of a withdrawn one (IHM-36, COL-02, COL-05, COL-10, CL-COL-19)
+  sourceOutletName: 'Outlet',
+  sourceFeedAddress: 'Feed address',
+  sourceLanguage: 'Language',
+  sourceProposedAddress: 'Proposed address',
+  sourceWithdrawn:
+    'This source is withdrawn: it is no longer read and can no longer be changed, but you can add it again as a new source.',
+
   // An area adds its groups above this line, one commented group per screen or task.
 } as const;
