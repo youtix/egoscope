@@ -62,11 +62,13 @@ export type TypedSource = Readonly<{
 }>;
 
 /**
- * A correction as the edit screen sends it, with the `row_version` it showed (CL-IHM-18):
- * each field given replaces the stored value, a field left out keeps it. `sources` lists
- * every source the event keeps: one left out is removed. `addedSource` is one source to add
- * to those that the event keeps: to the stored ones, each left as stored, when `sources` is
- * left out, and to the ones of `sources` otherwise.
+ * A correction as a screen sends it, with the `row_version` it showed (CL-IHM-18): each
+ * field given replaces the stored value, a field left out keeps it. `sources` lists every
+ * source the event keeps: one left out is removed. `addedSource` is one source to add to
+ * those that the event keeps: to the stored ones, each left as stored, when `sources` is
+ * left out, and to the ones of `sources` otherwise. The caller never adds a link that the
+ * event already has: `events` tells the stored rows apart by their link, so an older source
+ * with the same link would take the row of the stored one, with its import and link check.
  */
 export type HistoricalCorrection = Pick<
   EventChanges,

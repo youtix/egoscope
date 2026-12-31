@@ -22,7 +22,7 @@ import type { EventRow, EventSourceRow } from '@/lib/testing';
 const AT = toEpochMs(Date.UTC(2026, 10, 25, 9, 30));
 const DAY_AFTER_AT = '2026-11-26';
 // Stored with seconds, at an offset that is not the owner's: a source typed again to the
-// minute in his zone would lose both.
+// minute in the owner's zone would lose both.
 const TIMED_AT = new Date(Date.UTC(2024, 10, 20, 14, 5, 37));
 const TIMED_OFFSET_MINUTES = 540;
 const TIMED_LINK = 'https://news.example.com/2024/11/20/storm';
