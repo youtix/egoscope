@@ -19,6 +19,7 @@ import {
   cases,
   events,
   eventSources,
+  eventTypes,
   games,
   teams,
 } from '@/lib/db';
@@ -48,19 +49,25 @@ type EventSource = Readonly<{
   link: string;
 }>;
 
-/** The game a calendar-derived event is derived from (CL-ALE-13): its start and its two teams. */
+/**
+ * The game a calendar-derived event is derived from (CL-ALE-13): its start, whether its
+ * time is still to be determined (STA-31), and its two teams.
+ */
 type DerivedGame = Readonly<{
   id: number;
   scheduledStartAt: EpochMs;
+  isStartTimeTbd: boolean;
   homeTeam: TeamRef | null;
   awayTeam: TeamRef | null;
 }>;
 
 /**
  * An event of a sheet (ALE-08, ALE-21, ALE-22, CL-ALE-13): its section, when it joined the sheet and
- * the detection confidence kept as issued, then, read live, its type, description,
- * reference instant and precision, state and dismissal, context with its origin, and its
- * press sources, or, for a calendar-derived event, the game it is derived from.
+ * the detection confidence kept as issued, then, read live, its own type with its name, which
+ * can differ from its section's after a correction, the origin of its classification, null
+ * for a calendar-derived event, its description, reference instant and precision, state and
+ * dismissal, context with its origin, and its press sources, or, for a calendar-derived
+ * event, the game it is derived from.
  */
 export type SheetEventBlock = Readonly<{
   eventId: number;
@@ -68,6 +75,8 @@ export type SheetEventBlock = Readonly<{
   addedAt: EpochMs;
   detectionConfidenceAtIssue: number | null;
   eventTypeId: string;
+  eventTypeName: string;
+  classificationOrigin: EventColumns['classificationOrigin'];
   description: string;
   referenceAt: EpochMs | null;
   referencePrecision: EventColumns['referenceDatePrecision'];
@@ -161,13 +170,19 @@ export async function sheetEventsOf(
     .select({
       entry: alertSheetEvents,
       event: events,
-      game: { id: games.id, scheduledStartAt: games.scheduledStartAt },
+      eventTypeName: eventTypes.name,
+      game: {
+        id: games.id,
+        scheduledStartAt: games.scheduledStartAt,
+        isStartTimeTbd: games.isStartTimeTbd,
+      },
       homeTeam,
       awayTeam,
     })
     .from(alertSheetEvents)
     .innerJoin(alertSheetSections, eq(alertSheetSections.id, alertSheetEvents.alertSheetSectionId))
     .innerJoin(events, eq(events.id, alertSheetEvents.playerEventId))
+    .innerJoin(eventTypes, eq(eventTypes.id, events.eventTypeId))
     .leftJoin(games, eq(games.id, events.derivedGameId))
     .leftJoin(homeTeam, eq(homeTeam.id, games.homeTeamId))
     .leftJoin(awayTeam, eq(awayTeam.id, games.awayTeamId))
@@ -177,12 +192,14 @@ export async function sheetEventsOf(
     db,
     rows.map(({ event }) => event.id),
   );
-  return rows.map(({ entry, event, game, ...teamsOfGame }) => ({
+  return rows.map(({ entry, event, eventTypeName, game, ...teamsOfGame }) => ({
     sectionId: entry.alertSheetSectionId,
     eventId: event.id,
     addedAt: instant(entry.addedAt),
     detectionConfidenceAtIssue: entry.detectionConfidenceAtIssue,
     eventTypeId: event.eventTypeId,
+    eventTypeName,
+    classificationOrigin: event.classificationOrigin,
     description: event.description,
     referenceAt: instantOrNull(event.referenceAt),
     referencePrecision: event.referenceDatePrecision,

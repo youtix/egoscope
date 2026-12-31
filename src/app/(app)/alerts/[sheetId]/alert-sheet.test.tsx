@@ -10,10 +10,18 @@ import { assertNoBettingWords, definition } from '@/lib/wording';
 import { AlertSheet } from './alert-sheet';
 
 import type { AlertSheetView } from './queries';
-import type { ExpectedGameEntry, SheetOutcome, SheetSection, SheetSnapshot } from '@/lib/alerts';
+import type {
+  ExpectedGameEntry,
+  SheetEventBlock,
+  SheetOutcome,
+  SheetSection,
+  SheetSnapshot,
+} from '@/lib/alerts';
 
 const WCAG_22_AA = { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] };
 const PLAYER = { id: '5d8c2a3e-7b14-4c6f-9a21-3e0f6b8d4c17', displayName: 'Ansel Varga' };
+// The heading of the events with the definition that it opens (IHM-15).
+const EVENT_HEADING = `Event${definition('event').text}`;
 const STANDING_NOTICE =
   'This sheet describes past games. It does not predict the next game and is not a betting recommendation.';
 // The mark that the service worker looks for in the screen it loads (src/app/sw-copies.ts).
@@ -23,6 +31,8 @@ const NOT_KEPT_MARK = 'data-egoscope-not-kept=""';
 const COMPUTED_AT = toEpochMs(Date.UTC(2026, 10, 17, 8, 5));
 const READ_AT = toEpochMs(Date.UTC(2026, 10, 17, 21, 10));
 const TIP_OFF = toEpochMs(Date.UTC(2026, 10, 18, 0, 30));
+// Public on Monday 16 November at 23:40 Paris time, 25 h 50 before that game.
+const PUBLIC_AT = toEpochMs(Date.UTC(2026, 10, 16, 22, 40));
 const CLOSED_AT = toEpochMs(Date.UTC(2026, 10, 18, 8, 10));
 
 // +0.83 on 7 valid cases, 5 historical and 2 tracked, possible, increase, low confidence.
@@ -43,6 +53,28 @@ const PROFILE: SheetSnapshot = {
   computedAt: COMPUTED_AT,
   detail: null,
 };
+const EVENT: SheetEventBlock = {
+  eventId: 31,
+  sectionId: 1,
+  addedAt: COMPUTED_AT,
+  detectionConfidenceAtIssue: 86,
+  eventTypeId: 'public-humiliation',
+  eventTypeName: 'Public humiliation',
+  classificationOrigin: 'model',
+  description: 'At a press conference, the coach doubted that the player can decide a game.',
+  referenceAt: PUBLIC_AT,
+  referencePrecision: 'exact',
+  detectedStatus: 'detected',
+  dismissalReason: null,
+  dismissedAt: null,
+  context: {
+    injuryReturn: 'unknown',
+    injuryReturnOrigin: null,
+    gameStakes: 'unknown',
+    gameStakesOrigin: null,
+  },
+  origin: { kind: 'press', sources: [] },
+};
 const SECTION: SheetSection = {
   id: 1,
   kind: 'initial',
@@ -57,7 +89,7 @@ const SECTION: SheetSection = {
   trend: null,
   profileChangedSinceIssue: false,
   currentProfileLink: paths.profile(PLAYER.id, 'public-humiliation'),
-  events: [],
+  events: [EVENT],
 };
 const EXPECTED_GAME: ExpectedGameEntry = {
   id: 2,
@@ -138,6 +170,19 @@ const LATE: AlertSheetView = { ...OPEN, sheet: { ...OPEN.sheet, isLate: true } }
 const shown = (view: AlertSheetView): HTMLElement =>
   render(<AlertSheet view={view} now={READ_AT} />).container;
 
+/** The words of an element as a person reads them, the definitions of its glossary terms left out. */
+function textOf(element: Element): string {
+  const words: string[] = [];
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent?.trim() ?? '';
+    if (text !== '' && node.parentElement?.closest('[popover]') === null) {
+      words.push(text);
+    }
+  }
+  return words.join(' ');
+}
+
 /** The HTML of the sheet, in which the service worker looks for the mark. */
 const htmlOf = (view: AlertSheetView): string =>
   renderToStaticMarkup(<AlertSheet view={view} now={READ_AT} />);
@@ -147,11 +192,12 @@ const headings = (): readonly string[] =>
   screen.getAllByRole('heading').map((heading) => heading.textContent);
 
 describe('AlertSheet', () => {
-  it('[IHM-34] shows from top to bottom the heading, the verdict with its cases, the expected game and the caveats, with nothing to expand', () => {
+  it('[IHM-34] shows from top to bottom the heading, the events, the verdict with its cases, the expected game and the caveats, with nothing to expand', () => {
     shown(OPEN);
 
     expect(headings()).toStrictEqual([
       'Sheet no. 12',
+      EVENT_HEADING,
       'Sensitivity to this type',
       'Public humiliation',
       'Expected game',
@@ -170,6 +216,7 @@ describe('AlertSheet', () => {
 
     expect(headings()).toStrictEqual([
       'Sheet no. 12',
+      EVENT_HEADING,
       'Sensitivity to this type',
       'Public humiliation',
       'Expected game',
@@ -177,6 +224,23 @@ describe('AlertSheet', () => {
       'Outcome',
       'Wednesday 18 November 2026, 09:10 Paris time',
     ]);
+  });
+
+  it('[ALE-08] counts the lead time of an event to the current expected game of the sheet', () => {
+    const earlier: ExpectedGameEntry = {
+      ...EXPECTED_GAME,
+      id: 1,
+      state: 'superseded',
+      scheduledStartAt: COMPUTED_AT,
+      supersededAt: READ_AT,
+      supersessionReason: 'postponed',
+    };
+    const container = shown({
+      ...OPEN,
+      sheet: { ...OPEN.sheet, expectedGames: [earlier, EXPECTED_GAME] },
+    });
+
+    expect(container).toHaveTextContent('Before tip-off25 h 50');
   });
 
   it('hands the frozen facts of the profile to the sensitivity block', () => {
@@ -214,11 +278,11 @@ describe('AlertSheet', () => {
   ])(
     '[ALE-17] [ALE-18] ends %s with the standing notice, and holds no betting word',
     (_name, view) => {
-      const { textContent } = shown(view);
+      const container = shown(view);
 
-      expect(textContent.slice(-STANDING_NOTICE.length)).toBe(STANDING_NOTICE);
+      expect(container.textContent.slice(-STANDING_NOTICE.length)).toBe(STANDING_NOTICE);
       expect(screen.getByText(STANDING_NOTICE)).toBeVisible();
-      assertNoBettingWords(textContent);
+      assertNoBettingWords(textOf(container));
     },
   );
 
